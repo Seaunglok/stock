@@ -20,7 +20,8 @@ from __future__ import annotations
 
 FLOW_MIN_WON = 10_000.0
 FLOW_MIN_PCT = 0.003
-FEE_BPS = 1.5                    # 실제 수수료(키움 ETF 0.015%) — 매매 반영 때 현금에서 뺀다(ETF 매도세 없음)
+FEE_BPS = 3.0                    # 실제 수수료 0.030% — 10-23 거래내역 1,080원 ÷ 3,601,688원(운용자 11-30, `lab_cost_calib` A).
+                                 # 11-30 전엔 1.5(가정 0.015%). 매매 반영 때 현금에서 뺀다(ETF 매도세 없음)
 DIST_MONTHS = (2, 5, 8, 11)      # KODEX200 분배금 지급 달(기준일 1·4·7·10월 말 → 다음 달 초 지급)
 DIST_MAX_DAY = 15
 DIST_MAX_PCT = 0.03              # 분배금으로 볼 수 있는 상한(KODEX200 평가액 대비)

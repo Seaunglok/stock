@@ -49,7 +49,10 @@
 - **현금 자리** 488770(10-22 전환, 153130 보다 연 +0.6~0.8%p — 검증·실전==검증 테스트는 이력 있는 153130 으로 돈다, 엔진은 현금 코드를
   이름표로만 쓴다). ETF 는 KODEX200 유지([2026-10-22-etf-choice.md](docs/2026-10-22-etf-choice.md) — 같은 지수 ETF 간 ±0.5~1%p 는 소음).
 - **장부(P1)**: 낙폭 예산은 성과 지수(자산 ÷ 좌수, `i3_flows`) — 입출금 자동 기록(입금·출금·분배금), 수동 `--phase flow --amount ±원`.
-  체결가·슬리피지 `data/i3/fills.jsonl`(`i3_fills`, 2027-01 비용 가정 보정용).
+  체결가·슬리피지 `data/i3/fills.jsonl`(`i3_fills`). **비용 보정 사전 선언 `lab_cost_calib.py`(11-30)** — 실제 수수료 **0.030%(3.0bp,
+  가정 1.5 의 두 배 — 장부 `i3_flows`·`i3_notion_sync` 고침)** · 마찰(체결 5건 전엔 1틱) · KODEX200 매수 시각 차이(분봉, 판정 전 **10bp** — 운용자)
+  · **2027-01 점검부터 적용일 뒤 매매에만**(지난 기록·판정 재계산 없음). 매도 `slippage_bp` 는 전날 종가 기준이라 비용으로 쓰지 않는다 —
+  [docs/2026-11-30-cost-calibration.md](docs/2026-11-30-cost-calibration.md).
 - **키움 조회는 `scripts/kiwoom_read.py` 한 곳**(11-12): 최근 일봉·KOSPI 업종 일봉·현재가·주문가능금액·1분봉 = 키움 REST 직접,
   `Result(status ok|ip|fail, detail)` — 원인을 버리지 않는다(`KiwoomMarket/KiwoomBroker.errors` → 판단 중단·매수 건너뜀 알림에 「키움: …」).
   **주문·계좌 평가만 MCP**(8030 trading · 8034 portfolio — 검증된 길). 새 조회는 `kiwoom_read` 에 넣고 MCP `_kiwoom_call` 은 새로 쓰지 않는다.

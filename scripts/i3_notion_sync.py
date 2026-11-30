@@ -43,7 +43,7 @@ DATA_DIR = _ROOT / "data" / "i3"
 OUT_FILE = DATA_DIR / "notion_sync.json"
 LOOKBACK_DAYS = 10         # 대조 창 — 연휴(최대 5일)에 하루 실패가 겹쳐도 다음 실행이 메운다
 RESULT_TAG = "결과:"       # 에이전트가 마지막에 찍는 한 줄 — i3_notion_task.md 의 규약
-FEE_BPS = 1.5              # 편도 수수료(i3_flows.FEE_BPS 와 같은 값) — ETF 매도는 거래세 없음
+FEE_BPS = 3.0              # 편도 수수료(i3_flows.FEE_BPS 와 같은 값 — 테스트가 맞춰 본다, 11-30 실측 0.030%) — ETF 매도는 거래세 없음
 NAMES = {"069500": "KODEX 200", "488770": "KODEX 머니마켓액티브", "153130": "KODEX 단기채권"}
 WEEKDAY = "월화수목금토일"
 

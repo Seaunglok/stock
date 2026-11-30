@@ -18,6 +18,8 @@
 """
 from __future__ import annotations
 
+import math
+
 FLOW_MIN_WON = 10_000.0
 FLOW_MIN_PCT = 0.003
 FEE_BPS = 3.0                    # 실제 수수료 0.030% — 10-23 거래내역 1,080원 ÷ 3,601,688원(운용자 11-30, `lab_cost_calib` A).
@@ -26,6 +28,12 @@ DIST_MONTHS = (2, 5, 8, 11)      # KODEX200 분배금 지급 달(기준일 1·4�
 DIST_MAX_DAY = 15
 DIST_MAX_PCT = 0.03              # 분배금으로 볼 수 있는 상한(KODEX200 평가액 대비)
 BASE_CODE = "069500"
+
+
+def fee_won(amount: float, fee_bps: float = FEE_BPS) -> int:
+    """주문 하나의 수수료(원) — 원 미만 절사. 10-23 실제 청구 1,080원 = floor(3,601,688 × 0.03%)
+    (10원 미만 절사여도 같은 값이라 그 규칙은 아직 모른다 — 다음 매매 거래내역으로 확인)."""
+    return math.floor(amount * fee_bps / 1e4 + 1e-9)
 
 
 def in_dist_window(day: str) -> bool:
@@ -41,7 +49,8 @@ def apply_trades(prev: dict, trades: list[dict], fee_bps: float = FEE_BPS) -> di
             return None                                  # 체결 여부·가격 모름
         if not filled:
             continue                                     # 미체결 — 구성 변화 없음
-        amt, fee = filled * px, filled * px * fee_bps / 1e4
+        amt = filled * px
+        fee = fee_won(amt, fee_bps)
         if t["side"] == "buy":
             q[t["code"]] = q.get(t["code"], 0.0) + filled
             cash -= amt + fee

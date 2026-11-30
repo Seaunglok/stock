@@ -25,27 +25,33 @@ def _fill(day, side, code, qty, px, **kw):
 
 
 def test_trade_rows_average_cost_realized_pnl():
-    fills = [_fill("2026-10-23", "buy", "069500", 10, 100.0, limit=101),
-             _fill("2026-10-27", "buy", "069500", 10, 110.0),
-             _fill("2026-11-02", "sell", "069500", 5, 120.0, bp=-2.5)]
+    """수수료 0.030% 원 미만 절사(11-30): 매수 1,000,000 → 300원 · 1,100,000 → 330원 · 매도 600,000 → 180원.
+    평균단가 = (2,100,000 + 630) ÷ 20 = 105,031.5 · 판 5주의 매수 수수료 몫 157.5원."""
+    assert FEE == 3.0 / 1e4
+    fills = [_fill("2026-10-23", "buy", "069500", 10, 100_000.0, limit=101_000),
+             _fill("2026-10-27", "buy", "069500", 10, 110_000.0),
+             _fill("2026-11-02", "sell", "069500", 5, 120_000.0, bp=-2.5)]
     plans = {"2026-11-02": {"w": 0.5, "reason": "예산 축소"}}
     rows, warns = N.trade_rows(fills, "2026-10-01", plans)
     assert warns == [] and [r["매매구분"] for r in rows] == ["매수", "매수", "매도"]
+    assert [rows[0]["매매비용"], rows[1]["매매비용"]] == [300, 330]
     sell = rows[-1]
-    avg = 105.0 * (1 + FEE)
-    assert sell["실현손익"] == round(120 * 5 * (1 - FEE) - avg * 5)
-    assert sell["수익률(%)"] == round((120 * (1 - FEE) / avg - 1) * 100, 2)
+    assert sell["실현손익"] == round(599_820 - 525_157.5)
+    assert sell["수익률(%)"] == round((599_820 / 525_157.5 - 1) * 100, 2)
+    assert sell["매매비용"] == round(180 + 157.5)
     assert sell["매수일자"] == "2026-10-23" and sell["보유기간(일)"] == 10
     assert sell["매매이유"] == "🛡️ 방어형 ETF 자동매매(I3) 매도 — 목표 KODEX200 50% (예산 축소) · 슬리피지 -2.5bp"
-    assert rows[0]["매매이유"] == "🛡️ 방어형 ETF 자동매매(I3) 매수 — 지정가 101" and rows[0]["종목명"] == "KODEX 200(069500)"
+    assert rows[0]["매매이유"] == "🛡️ 방어형 ETF 자동매매(I3) 매수 — 지정가 101,000" and rows[0]["종목명"] == "KODEX 200(069500)"
 
 
 def test_trade_rows_window_keeps_cost_from_older_fills():
-    """창 밖(오래된) 매수도 평균단가에 들어간다 — 창 안 매도만 행이 된다."""
-    fills = [_fill("2026-09-01", "buy", "488770", 4, 100.0), _fill("2026-10-20", "sell", "488770", 4, 101.0)]
+    """창 밖(오래된) 매수도 평균단가에 들어간다 — 창 안 매도만 행이 된다. 매수 400,000 → 120원 · 매도 405,000 → 121원
+    (121.5 절사 — 자르지 않으면 실현손익 4,758 · 비용 242 로 달라진다)."""
+    fills = [_fill("2026-09-01", "buy", "488770", 4, 100_000.0), _fill("2026-10-20", "sell", "488770", 4, 101_250.0)]
     rows, _ = N.trade_rows(fills, "2026-10-10", {})
     assert len(rows) == 1 and rows[0]["매매구분"] == "매도"
-    assert rows[0]["실현손익"] == round(101 * 4 * (1 - FEE) - 100 * (1 + FEE) * 4)
+    assert rows[0]["실현손익"] == 405_000 - 121 - 400_120
+    assert rows[0]["매매비용"] == 121 + 120
 
 
 def test_unparsed_fill_is_warning_not_row():

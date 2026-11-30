@@ -136,7 +136,7 @@ def build_prompt(day: str, rec: dict) -> tuple[str, int]:
     wd = WEEKDAY[datetime.fromisoformat(day).weekday()]
     parts = [f"날짜: {day}({wd}) — 한국 장 마감(15:30) 뒤, {str(win)[11:16] or '장 마감 무렵'} 까지 나온 글.", QUESTION,
              f"\n[공시 — 주요사항보고 {len(dart)}건]", *(dart or ["- 없음"]),
-             f"\n[일정 — 오늘부터]", *(cal or ["- 없음"]),
+             "\n[일정 — 오늘부터]", *(cal or ["- 없음"]),
              f"\n[대표 제목 {len(heads)}건]", *heads,
              f"\n[장중 뉴스 제목 — 최신 {len(close)}건(08:30~)]", *close,
              f"\n[아침 뉴스 제목 — 최신 {len(morning)}건(전날 15:30~08:30)]", *morning]

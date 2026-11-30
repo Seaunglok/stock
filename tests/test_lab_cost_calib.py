@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -30,10 +29,16 @@ def test_declaration_constants():
 
 
 def test_live_ledgers_use_measured_fee():
-    """실전 장부 둘이 실측 수수료와 같다 — 10-23 거래내역 1,080원(10원 미만 절사)이 그대로 나온다."""
+    """실전 장부 둘이 실측 수수료와 같고, 10-23 거래내역 1,080원이 그대로 나온다 — 체결 기록 writer(fill_record) →
+    매매일지(trade_rows)·입출금 장부(apply_trades). 반올림이면 1,081원이 된다(11-30 고침)."""
     assert F.FEE_BPS == N.FEE_BPS == X.FEE_BPS_MEASURED
     amount = 34 * 105_932
-    assert math.floor(amount * F.FEE_BPS / 1e4 / 10) * 10 == 1_080
+    assert F.fee_won(amount) == 1_080 and round(amount * F.FEE_BPS / 1e4) == 1_081
+    rec = FL.fill_record("2026-10-23", "buy", "488770", 34, "지정가", 106_990, 105_930.0, (34, 34, 105_932.0))
+    rows, warns = N.trade_rows([rec], "2026-10-01", {})
+    assert warns == [] and rows[0]["매매비용"] == 1_080 and rows[0]["총체결금액"] == amount
+    after = F.apply_trades({"q": {}, "px": {}, "cash": 3_647_503.0}, [rec])
+    assert after["q"] == {"488770": 34.0} and after["cash"] == 3_647_503 - amount - 1_080
 
 
 def _bars(open_hhmm: str, o: float, o5: float, c5: float, skip5: bool = False) -> list[dict]:
@@ -89,6 +94,20 @@ def test_piece_rules():
     assert c20["judged"] and abs(c20["bp"] - 0.15) < 1e-9
     noisy = X.piece_c([45.0, -45.0] * 50)                                        # 100일 · 표준오차 4.5bp > 3
     assert not noisy["judged"] and noisy["bp"] == X.C_PLACEHOLDER_BP and "표준오차" in noisy["how"]
+
+
+def test_table_marks_missing_minutes_instead_of_dropping(tmp_path, capsys, monkeypatch):
+    """분봉이 없는 종목은 표에서 조용히 빠지지 않고 '분봉 없음' 으로 남는다 — 1월 보고에 보인다."""
+    cal = tmp_path / "cal.json"
+    cal.write_text("[]", encoding="utf-8")
+    t = X.table(minute_dir=tmp_path / "empty", fills_path=tmp_path / "none.jsonl", calendar=cal)
+    assert {k for k, v in t.items() if v["bp"] is None} == {(c, s) for c in X.CODES for s in ("sell", "buy")}
+    assert t[("기타", "both")]["bp"] == 13.0
+    monkeypatch.setattr(X, "MINUTE_DIR", tmp_path / "empty")
+    monkeypatch.setattr(X, "FILLS_FILE", tmp_path / "none.jsonl")
+    assert X.main(["--asof", "2027-01-04"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("분봉 없음") == 4 and "기타 both: 13.00bp" in out
 
 
 def test_table_and_main_before_review(tmp_path, capsys, monkeypatch):

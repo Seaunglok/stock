@@ -23,7 +23,6 @@ I4c 둘 다          I4b 의 선택이 KODEX200 일 때만 I4a 레버리지 허�
 from __future__ import annotations
 
 import bisect
-import statistics
 import sys
 from pathlib import Path
 

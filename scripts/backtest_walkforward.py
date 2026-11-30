@@ -29,7 +29,6 @@ import argparse
 import statistics
 import sys
 import warnings
-from datetime import timedelta
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
@@ -93,7 +92,7 @@ def _exit_p1(entry: float, fb: list[dict], stop_pct: float, atr: float = 0.0) ->
     """라이브 P1: 09:00 시초 부분청산(녹색 33%) + 15:10 종가 강제청산 + 장중 손절. T+1 만 사용."""
     if not fb or entry <= 0:
         return 0.0
-    o, h, l, c = fb[0]["open"], fb[0]["high"], fb[0]["low"], fb[0]["close"]
+    o, l, c = fb[0]["open"], fb[0]["low"], fb[0]["close"]
     stop = entry * (1 + stop_pct / 100)
     open_ret = (o - entry) / entry * 100
     if o <= stop:

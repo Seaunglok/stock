@@ -40,7 +40,6 @@ import argparse
 import math
 import sys
 from dataclasses import dataclass, replace
-from datetime import datetime
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -545,7 +544,7 @@ def _select_now(dates: list[str], costs: Costs, secmap: dict,
     print(f"    TREND_EXIT_MA={best.exit_ma}")
     print(f"    TREND_MAX_HOLD={best.max_hold}")
     print(f"    TREND_MAX_POS={best.max_pos}")
-    print(f"    TREND_SIZING_MODE=notional")
+    print("    TREND_SIZING_MODE=notional")
     print(f"    TREND_POSITION_PCT={best.position_pct * EXPOSURE:g}   "
           f"# 총 노출 {best.max_pos * best.position_pct * EXPOSURE:.0f}%")
     print()

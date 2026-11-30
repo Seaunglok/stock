@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
-import contextlib
 import glob
-import io
 import json
 import math
 import sys
@@ -38,9 +36,6 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(Path(__file__).parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-
-with contextlib.redirect_stdout(io.StringIO()):
-    import FinanceDataReader as fdr
 
 from backtest_dynamic import get_broad_universe, get_market_series, get_ohlcv, get_pit_pool  # noqa: E402
 from backtest_walkforward import Costs                       # noqa: E402

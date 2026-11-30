@@ -23,8 +23,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import contextlib, io
-with contextlib.redirect_stdout(io.StringIO()):
-    from pykrx import stock as krx
 import FinanceDataReader as fdr
 
 from src.mcp_servers.closing_bet_mcp.scorer import compute_technical_scores
@@ -219,10 +217,12 @@ def simulate_dynamic(
     universe = get_broad_universe()
     print(f"Broad universe: {len(universe)}종목 로드 중...")
     broad: dict[str, list[dict]] = {}
-    # 백테스트 시작일 95일 전부터 끝일까지 한 번에 fetch
-    fetch_start = (datetime.strptime(start, "%Y-%m-%d") - timedelta(days=140)).strftime("%Y-%m-%d")
+    # 백테스트 시작일 95영업일 전부터 끝일까지 한 번에 fetch.
+    # 11-30 고침: 예전엔 fetch_start 를 계산만 하고 끝날짜 기준 200영업일 고정으로 받아, 구간이 105영업일을 넘으면
+    # 앞쪽 날짜에 준비 기간이 없었다(08-27 '--start 무시' 결함과 같은 종류 — 종료한 종가매매 트랙, 옛 결과는 이미 무효).
+    warmup = 95
     for idx, code in enumerate(universe, 1):
-        h = get_ohlcv(code, dates[-1] if dates else end.replace("-", ""), days=200)
+        h = get_ohlcv(code, dates[-1] if dates else end.replace("-", ""), days=len(dates) + warmup)
         if h:
             broad[code] = h
         if idx % 30 == 0:

@@ -21,7 +21,7 @@
 선언 (측정 전 — 결과를 보고 고치면 무효)
 ---------------------------------------
   A    3.0bp(FEE_BPS_MEASURED). 근거: 10-23 488770 매수 34주 × 105,932원 = 3,601,688원 → 수수료 1,080원(운용자가 거래내역에서
-       확인, 11-30) = 0.0300%(10원 미만 절사와 정확히 맞는다). 가정 1.5bp 의 두 배. **계좌 전체 ETF 매매에 적용**(B·C 와 달리 종목·
+       확인, 11-30) = 0.0300%(원 미만 절사 — 10원 미만 절사여도 같은 값이라 그 규칙은 아직 모른다). 가정 1.5bp 의 두 배. **계좌 전체 ETF 매매에 적용**(B·C 와 달리 종목·
        시각과 무관). 다음 KODEX200 매매 때 거래내역으로 한 번 더 확인한다(종목에 따라 다르면 그때 종목별로).
   B    종목·방향별 선언 뒤 체결 B_MIN_FILLS(5)건 이상 → 그 평균. 모자라면 1틱(TICK_WON 5원 ÷ 표본 기간 시가 평균 — ETF 2,000원 이상
        호가 단위). 지금 값 488770 0.47bp · 069500 0.65bp.
@@ -163,7 +163,10 @@ def table(upto: str = "9999-12-31", minute_dir: Path = MINUTE_DIR, fills_path: P
     for code in CODES:
         g = load_gaps(code, upto=upto, minute_dir=minute_dir, calendar=calendar)
         opens = {d: o for d, (o, _) in g.items()}
-        if not opens:
+        if not opens:                                   # 분봉이 없으면 조용히 빼지 않고 '없음' 으로 남긴다(11-30)
+            for side in ("sell", "buy"):
+                out[(code, side)] = {"bp": None, "A": FEE_BPS_MEASURED, "B": {"bp": None, "how": "분봉 없음 — 계산 못 함"},
+                                     "C": {"bp": None, "how": "분봉 없음", "judged": False}}
             continue
         mean_open = statistics.mean(opens.values())
         for side in ("sell", "buy"):
@@ -187,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
                   f" — {FIRST_REVIEW} 점검 전(값은 보지 않는다)")
         return 0
     for (code, side), v in table(upto=a.asof, minute_dir=MINUTE_DIR, fills_path=FILLS_FILE).items():
+        if v["bp"] is None:
+            print(f"[cost_calib] {code} {side}: ⚠️ {v['B']['how']} — 이 종목은 가정(A + {OTHER_SLIPPAGE_BP:g}bp) 그대로 둔다")
+            continue
         print(f"[cost_calib] {code} {side}: {v['bp']:.2f}bp = A {v['A']:g} + B {v['B']['bp']:.2f}({v['B']['how']})"
               f" + C {v['C']['bp']:.2f}({v['C']['how']})")
     return 0

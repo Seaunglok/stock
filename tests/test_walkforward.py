@@ -403,5 +403,5 @@ def test_all_cli_help_strings_are_formattable():
     for script in ("backtest_trend.py", "backtest_trend_portfolio.py",
                    "walkforward_trend.py", "trend_paper.py"):
         r = subprocess.run([_s.executable, str(_ROOT / "scripts" / script), "--help"],
-                           capture_output=True, text=True, timeout=180)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
         assert r.returncode == 0, f"{script} --help 실패:\n{r.stderr[-400:]}"

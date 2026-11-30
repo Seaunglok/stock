@@ -418,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
         if r["pass"]:
             passed.append(name)
     print("=" * 122)
-    print(f"(기울기·알파 = 사는 쪽 − 연 비용 기준: 모멘텀 1.0%p · 나머지 0.5%p — 롱숏은 비용 없이 보고만)")
+    print("(기울기·알파 = 사는 쪽 − 연 비용 기준: 모멘텀 1.0%p · 나머지 0.5%p — 롱숏은 비용 없이 보고만)")
     print(f"통과(구간마다 P1·P2 + 전체 P3 + 알파 t ≥ {m['hurdle']:.2f}): {', '.join(passed) if passed else '없음'}")
     return 0
 

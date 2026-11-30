@@ -186,10 +186,8 @@ def score_consolidation(ohlcv: list[dict]) -> tuple[float, dict[str, Any]]:
 
     if high_pos < len(recent) - 1:
         low_after    = min(lows[high_pos:])
-        low_after_pos = lows.index(low_after, high_pos)
     else:
         low_after     = min(lows)
-        low_after_pos = lows.index(low_after)
 
     close = _g(ohlcv[-1], "close")
     if high_nd <= 0 or low_after <= 0:
@@ -307,7 +305,7 @@ def score_catalyst(
     if not disclosures:
         return 0.0, {"reason": "공시 없음"}
 
-    from datetime import date, timedelta
+    from datetime import date
     try:
         td = date.fromisoformat(target_date)
     except ValueError:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.mcp_servers.closing_bet_mcp.exit_rules import init_stop_price, ratchet_stop
+from src.mcp_servers.closing_bet_mcp.exit_rules import init_stop_price
 from src.mcp_servers.closing_bet_mcp.scorer import (
     _g,
     score_candle_shape,

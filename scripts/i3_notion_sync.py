@@ -38,12 +38,13 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
         sys.path.insert(0, _p)
 
 import atomic_io as AIO  # noqa: E402
+import i3_flows as _F  # noqa: E402  — 수수료는 입출금 장부와 같은 함수(fee_won)로 계산한다
 
 DATA_DIR = _ROOT / "data" / "i3"
 OUT_FILE = DATA_DIR / "notion_sync.json"
 LOOKBACK_DAYS = 10         # 대조 창 — 연휴(최대 5일)에 하루 실패가 겹쳐도 다음 실행이 메운다
 RESULT_TAG = "결과:"       # 에이전트가 마지막에 찍는 한 줄 — i3_notion_task.md 의 규약
-FEE_BPS = 3.0              # 편도 수수료(i3_flows.FEE_BPS 와 같은 값 — 테스트가 맞춰 본다, 11-30 실측 0.030%) — ETF 매도는 거래세 없음
+FEE_BPS = _F.FEE_BPS       # 편도 수수료 = 입출금 장부와 같은 값(11-30 실측 0.030%) — ETF 매도는 거래세 없음
 NAMES = {"069500": "KODEX 200", "488770": "KODEX 머니마켓액티브", "153130": "KODEX 단기채권"}
 WEEKDAY = "월화수목금토일"
 
@@ -146,8 +147,10 @@ def trade_rows(fills: list[dict], since: str, plans: dict[str, dict], fee_bps: f
     체결가를 못 읽은 기록(parsed false)은 행을 만들지 않고 경고로 돌려준다 — 추정가로 장부를 쓰지 않는다.
     plans: 매매일 → {"w", "reason"}(그 매매를 만든 판단). 매도 행엔 현 보유 구간의 첫 매수일·보유기간을 붙인다.
     """
-    fee = fee_bps / 1e4
-    pos: dict[str, dict] = {}            # code → {"qty", "cost"(수수료 포함 매수원가), "since"}
+    def fee_of(amount: float) -> int:                 # 주문 하나의 수수료(원 미만 절사 — 증권사 청구와 같게, 11-30)
+        return _F.fee_won(amount, fee_bps)
+
+    pos: dict[str, dict] = {}            # code → {"qty", "cost"(수수료 포함 매수원가), "fee"(그 안의 매수 수수료), "since"}
     rows, warns = [], []
     for f in sorted(fills, key=lambda x: (x["date"], 0 if x["side"] == "sell" else 1)):
         code, day, side = f["code"], f["date"], f["side"]
@@ -156,7 +159,7 @@ def trade_rows(fills: list[dict], since: str, plans: dict[str, dict], fee_bps: f
             if day >= since:
                 warns.append(f"{day} {side} {code} {f.get('qty')}주 체결가 미확인 — HTS 로 확인")
             continue
-        p = pos.setdefault(code, {"qty": 0, "cost": 0.0, "since": None})
+        p = pos.setdefault(code, {"qty": 0, "cost": 0.0, "fee": 0.0, "since": None})
         name = f"{NAMES.get(code, code)}({code})"
         plan = plans.get(day, {})
         why = []
@@ -170,29 +173,34 @@ def trade_rows(fills: list[dict], since: str, plans: dict[str, dict], fee_bps: f
         if side == "buy":
             if p["qty"] == 0:
                 p["since"] = day
+            fee_b = fee_of(px * qty)
             p["qty"] += qty
-            p["cost"] += px * qty * (1 + fee)
+            p["cost"] += px * qty + fee_b
+            p["fee"] += fee_b
             if day >= since:
                 rows.append({"key": f"{code}|매수|{day}", "종목명": name, "매매구분": "매수", "매수일자": day,
                              "체결단가": round(px, 2), "체결수량": qty, "총체결금액": round(px * qty),
-                             "매매비용": round(px * qty * fee), "매매이유": reason})
+                             "매매비용": fee_b, "매매이유": reason})
         else:
             sell_q = min(qty, p["qty"]) if p["qty"] > 0 else 0
             avg = p["cost"] / p["qty"] if p["qty"] > 0 else None
             row = {"key": f"{code}|매도|{day}", "종목명": name, "매매구분": "매도", "매도일자": day,
                    "체결단가": round(px, 2), "체결수량": qty, "총체결금액": round(px * qty), "매매이유": reason}
             if avg and sell_q:
-                proceeds = px * sell_q * (1 - fee)
+                fee_s = fee_of(px * qty) * sell_q / qty              # 이 주문 수수료 중 보유분 몫(보통 전부)
+                buy_fee = p["fee"] * sell_q / p["qty"]               # 판 주식에 붙어 있던 매수 수수료
+                proceeds = px * sell_q - fee_s
                 row["실현손익"] = round(proceeds - avg * sell_q)
                 row["수익률(%)"] = round((proceeds / (avg * sell_q) - 1) * 100, 2)
-                row["매매비용"] = round(px * qty * fee + (avg / (1 + fee)) * sell_q * fee)
+                row["매매비용"] = round(fee_s + buy_fee)
                 if p["since"]:
                     row["매수일자"] = p["since"]
                     row["보유기간(일)"] = (date.fromisoformat(day) - date.fromisoformat(p["since"])).days
                 p["cost"] -= avg * sell_q
+                p["fee"] -= buy_fee
                 p["qty"] -= sell_q
                 if p["qty"] == 0:
-                    p["cost"], p["since"] = 0.0, None
+                    p["cost"], p["fee"], p["since"] = 0.0, 0.0, None
             elif day >= since:
                 warns.append(f"{day} 매도 {code} {qty}주 — I3 체결 기록에 매수 원가 없음(실현손익 비움)")
             if day >= since:

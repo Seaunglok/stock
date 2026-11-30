@@ -14,7 +14,6 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
         sys.path.insert(0, _p)
 
 import lab_i3_overfit as O  # noqa: E402
-import lab_trials as T  # noqa: E402
 import strategy_lab as L  # noqa: E402
 
 

@@ -5,9 +5,10 @@
   python run_mcp_local.py stop         # 모든 MCP 서버 종료
   python run_mcp_local.py status       # 상태 확인
 
-11-12 리팩터링: 운용 코드(I3 주문·계좌 평가 · 외인 수집)가 쓰는 것은 키움 도메인 서버뿐이다. 나머지 7개(tavily·naver_news·
-stock·financial·macro·closing_bet·trend)는 종료한 트랙·옛 에이전트용이라 매일 띄우지 않는다(손으로 `start` 하면 다 뜬다).
-시세 조회는 이미 `scripts/kiwoom_read.py` 가 키움 REST 를 직접 부른다.
+11-12 리팩터링: 운용 코드(I3 주문·계좌 평가 · 외인 수집)가 쓰는 것은 키움 도메인 서버뿐이다. 나머지는 종료한 트랙·옛 에이전트용이라
+매일 띄우지 않는다(손으로 `start` 하면 다 뜬다). 시세 조회는 이미 `scripts/kiwoom_read.py` 가 키움 REST 를 직접 부른다.
+11-30(운용자 "옮겨줘"): 아무도 import 하지 않던 5개(tavily·naver_news·stock·financial·macro)와 `utils` 는 `archive/src/mcp_servers/` 로
+옮겼다. 남은 closing_bet·trend 2개는 리그 '추세추종' 멤버(`trend_paper`)가 코드로 import 해서 남는다(서버로 띄울 일은 없다).
 """
 import os
 import sys
@@ -20,11 +21,6 @@ PID_FILE = _TEMP / "mcp_pids.json"
 LOG_DIR = _TEMP / "mcp_logs"
 
 SERVERS = [
-    ("tavily",       "src.mcp_servers.tavily_search_mcp.server"),
-    ("naver_news",   "src.mcp_servers.naver_news_mcp.server"),
-    ("stock",        "src.mcp_servers.stock_analysis_mcp.server"),
-    ("financial",    "src.mcp_servers.financial_analysis_mcp.server"),
-    ("macro",        "src.mcp_servers.macroeconomic_analysis_mcp.server"),
     ("kiwoom_mkt",   "src.mcp_servers.kiwoom_mcp.domains.market_domain"),
     ("kiwoom_info",  "src.mcp_servers.kiwoom_mcp.domains.info_domain"),
     ("kiwoom_trade", "src.mcp_servers.kiwoom_mcp.domains.trading_domain"),

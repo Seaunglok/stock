@@ -211,7 +211,9 @@
   `docs_cache/lab/`(연구 캐시 — 커밋하지 않는다).
 - **MCP 서버**(`src/mcp_servers/kiwoom_mcp/domains/`, `run_mcp_local.py`): 8030 trading(주문) · 8034 portfolio(계좌 평가) · 8033 investor(11-18 외인 수집 중단 뒤 운용 코드는 안 씀 — 워치독 목록은 그대로) ·
   8031 market · 8032 info. **워치독은 `run_mcp_local.py start live` 로 이 키움 5개만 띄운다**(11-12 — `LIVE` = `ESSENTIAL_PORTS`, 테스트가 맞춰 본다).
-  tavily·naver_news·stock·financial·macro·closing_bet·trend 7개는 운용 코드가 쓰지 않는다(손으로 `start` 하면 전부 — 시장 일지는 네이버 API 직접).
+  **11-30 tavily·naver_news·stock·financial·macro 5개와 `utils` 는 `archive/src/mcp_servers/` 로 보관**(운용자 "옮겨줘" — 아무도 import 안 함,
+  시장 일지는 네이버 API 직접). 남은 closing_bet·trend 는 서버로 안 띄우고 리그 `trend_paper` 가 코드로만 import. 종료 트랙 연구 하니스
+  `backtest_trend`·`walkforward_trend`·`_universe_kiwoom` 도 같은 날 `archive/scripts/` — [archive/README.md](archive/README.md).
   MCP 클라이언트 `src/claude_agents/base/mcp_client.py`(`MCPManager`). 키움 도메인 URL 은 `/mcp/`(슬래시).
 
 ## 10. 개발 환경

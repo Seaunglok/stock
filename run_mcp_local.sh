@@ -67,11 +67,7 @@ status_server() {
 
 # name  module
 SERVERS=(
-    "tavily       src.mcp_servers.tavily_search_mcp.server"
-    "naver_news   src.mcp_servers.naver_news_mcp.server"
-    "stock        src.mcp_servers.stock_analysis_mcp.server"
-    "financial    src.mcp_servers.financial_analysis_mcp.server"
-    "macro        src.mcp_servers.macroeconomic_analysis_mcp.server"
+    # 11-30: tavily·naver_news·stock·financial·macro 는 archive/src/mcp_servers/ 로 보관
     "kiwoom_mkt   src.mcp_servers.kiwoom_mcp.domains.market_domain"
     "kiwoom_info  src.mcp_servers.kiwoom_mcp.domains.info_domain"
     "kiwoom_trade src.mcp_servers.kiwoom_mcp.domains.trading_domain"

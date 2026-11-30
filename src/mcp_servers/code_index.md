@@ -1,5 +1,9 @@
 # `src/mcp_servers` 코드 인덱스
 
+> **[2026-11-30]** `financial_analysis_mcp`·`stock_analysis_mcp`·`macroeconomic_analysis_mcp`·`naver_news_mcp`·`tavily_search_mcp`·`utils` 는
+> `archive/src/mcp_servers/` 로 보관했다 — 아래 링크·실행 예시는 옛 구조다. 남은 것: `kiwoom_mcp`(운용 서버 8030~8034) · `base`·`common`
+> (키움이 쓴다) · `closing_bet_mcp`·`trend_mcp`(리그 '추세추종' 멤버가 코드로 import).
+
 Model Context Protocol(MCP) 서버 생태계의 핵심 구현체들입니다. FastMCP 기반으로 도구 제공 마이크로서비스 아키텍처를 구성합니다.
 
 ## 📋 Breadcrumb

@@ -157,8 +157,10 @@ def test_unreachable_server_fails_every_code(snapdir, monkeypatch):
 
 # ─── ③ 백테스트 로더와 같은 규약 ────────────────────────────────────────────
 def test_snapshot_location_and_name_match_backtest_loader():
-    """★ 쌓은 데이터를 백테스트(_load_foreign_map)가 그대로 읽어야 한다."""
-    src = (_ROOT / "scripts" / "backtest_trend.py").read_text(encoding="utf-8")
+    """★ 쌓은 데이터를 백테스트(_load_foreign_map)가 그대로 읽어야 한다 — 11-30 백테스트는 archive/ 로 보관."""
+    bt = next(p for p in (_ROOT / "scripts" / "backtest_trend.py", _ROOT / "archive" / "scripts" / "backtest_trend.py")
+              if p.exists())
+    src = bt.read_text(encoding="utf-8")
     assert '"docs_cache" / "foreign_ka10008"' in src, "백테스트 캐시 경로가 바뀌었다"
     assert 'f"{code}_{today}.json"' in src, "백테스트 캐시 파일명 규약이 바뀌었다"
     assert F.SNAP_DIR == _ROOT / "docs_cache" / "foreign_ka10008"

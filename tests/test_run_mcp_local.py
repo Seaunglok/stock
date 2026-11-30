@@ -122,7 +122,10 @@ def test_live_profile_is_exactly_the_watchdog_ports(rml):
     import re
     live = rml.select_servers("live")
     assert {n for n, _ in live} == set(rml.LIVE) and all("kiwoom_mcp.domains" in m for _, m in live)
-    assert rml.select_servers("all") == rml.SERVERS and len(rml.SERVERS) == 12
+    assert rml.select_servers("all") == rml.SERVERS and len(rml.SERVERS) == 7     # 11-30 안 쓰는 5개 archive/ 로
+    root = Path(rml.__file__).resolve().parent
+    for name, mod in rml.SERVERS:                       # 목록의 서버가 실제로 있어야 한다(보관한 서버를 가리키지 않게)
+        assert (root / (mod.replace(".", "/") + ".py")).exists(), f"{name}: {mod} 없음"
     wd = (_ROOT / "scripts" / "trend_watchdog.py").read_text(encoding="utf-8")
     ports = [int(p) for p in re.search(r"ESSENTIAL_PORTS = \[([\d, ]+)\]", wd).group(1).split(",")]
     assert sorted(ports) == [8030, 8031, 8032, 8033, 8034] and len(live) == len(ports)

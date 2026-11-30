@@ -193,7 +193,7 @@ DAILY_LOSS_LIMIT_PCT = float(os.getenv("TREND_DAILY_LOSS_LIMIT_PCT", "2") or 0)
 # 환경변수를 더 이상 읽지 않는다. `.env` 에 TREND_PYRAMID_ADDS=2 를 적어도 켜지지 않는다.
 # 근거: ① 2026-06-22 피라미딩 1회성 사고가 그 시점 전체 손실의 67% ② 12년 시점별 표본에서
 # 어떤 게이트(무조건/레짐/양봉일)로도 살아나지 않았다 — off -0.28% vs 추가1유닛 -0.55%.
-# 재활성하려면 설정을 되살리는 게 아니라 **워크포워드 격자(walkforward_trend.GRID)에 후보로
+# 재활성하려면 설정을 되살리는 게 아니라 **워크포워드 격자(walkforward_trend.GRID — 11-30 archive/scripts/)에 후보로
 # 넣어 OOS 로 검증**할 것. 그게 이 프로젝트가 채택에 요구하는 절차다.
 PYRAMID_ADDS = 0
 PYRAMID_STEP_R = 1.0

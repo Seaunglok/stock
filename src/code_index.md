@@ -1,5 +1,9 @@
 # `src` 코드 인덱스
 
+> **[2026-11-30]** `mcp_servers/` 의 `financial_analysis_mcp`·`stock_analysis_mcp`·`naver_news_mcp`·`tavily_search_mcp`·
+> `macroeconomic_analysis_mcp`·`utils` 는 `archive/src/mcp_servers/` 로 보관했다(운용 코드가 쓰지 않음). 아래 목록은 옛 구조다 —
+> 지금 쓰는 서버는 `kiwoom_mcp`(8030~8034), 코드로만 쓰는 것은 `closing_bet_mcp`·`trend_mcp`. [archive/README.md](../archive/README.md).
+
 키움 **종가매매(closing-bet) 자동매매** 시스템의 소스 루트. 구 A2A 멀티에이전트 플랫폼
 (`lg_agents`/`claude_agents` 실행기 · `a2a_agents` · `a2a_integration`)은 2026-06 제거됐다.
 현재는 **FastMCP 서버 묶음** + 그걸 호출하는 **standalone 종가매매 데몬**(`scripts/direct_closing_bet.py`)

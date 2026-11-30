@@ -1,5 +1,8 @@
 """워크포워드 하니스 자체의 회귀 — 2026-08-28.
 
+[보관 2026-11-30] 종료한 추세추종 트랙의 연구 하니스 시험 — `scripts/walkforward_trend.py` 와 함께 archive/ 로 옮겼다
+(pytest 는 tests/ 만 모은다). 되살리려면 archive/README.md.
+
 이 하니스는 "측정이 조용히 틀리는 것"을 막으려고 만들었다. 그러니 하니스의 안전장치가
 실제로 발동하는지를 먼저 잠가야 한다. 안전장치가 죽어 있으면 없느니만 못하다 —
 통과했다는 사실이 근거로 쓰이기 때문이다.
@@ -384,24 +387,5 @@ def test_pit_universe_is_default_on():
     assert BT.V_PIT_UNIVERSE is True, "무플래그 백테스트가 생존편향 포함 유니버스로 돈다"
 
 
-def test_backtest_equity_default_warns():
-    """★ 조용한 1억 기본값 금지 — 계좌 크기가 결과를 바꾼다(정수 주식수 제약)."""
-    import backtest_trend_portfolio as P
-    if P.BT_EQUITY_IS_DEFAULT:
-        assert P.warn_if_default_equity(), "예탁금 미지정인데 경고 문구가 비어 있다"
-    else:
-        assert P.warn_if_default_equity() == ""
-
-
-def test_all_cli_help_strings_are_formattable():
-    """argparse 는 help 를 %% 포맷한다 — `%` 하나면 --help 전체가 터진다.
-
-    2026-08-28: 세 개의 help 에 이스케이프가 빠져 `--help` 가 항상 예외였다.
-    """
-    import subprocess
-    import sys as _s
-    for script in ("backtest_trend.py", "backtest_trend_portfolio.py",
-                   "walkforward_trend.py", "trend_paper.py"):
-        r = subprocess.run([_s.executable, str(_ROOT / "scripts" / script), "--help"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
-        assert r.returncode == 0, f"{script} --help 실패:\n{r.stderr[-400:]}"
+# 11-30: test_backtest_equity_default_warns · test_all_cli_help_strings_are_formattable(남는 스크립트 몫)은
+# tests/test_trend_portfolio_cli.py 로 옮겼다.

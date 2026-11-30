@@ -55,7 +55,6 @@ TARGETS = [
     "scripts/trend_config.py",
     "scripts/trend_lock.py",
     "scripts/trend_watchdog.py",
-    "scripts/backtest_trend.py",
     "scripts/backtest_trend_portfolio.py",
     "src/mcp_servers/trend_mcp/signals.py",
     "src/mcp_servers/trend_mcp/market_data.py",

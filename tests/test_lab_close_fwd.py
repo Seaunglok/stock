@@ -1,4 +1,5 @@
-"""마감 헤지 수요 따라가기(lab_close_fwd, CLOSE-H1 — 11-30 선언, 앞으로만) — 시각·신호·체결·기록·판정이 선언대로."""
+"""마감 헤지 수요 따라가기(lab_close_fwd — 11-30 선언, 앞으로만) — 시각·신호·체결·기록·판정이 선언대로.
+CLOSE-H1(조건 없음)은 리그에서 뺐고(11-30 저녁) 그 길은 H2~H5 의 바탕으로 남는다. H3~H5 = H2 + 문헌 조건 하나씩."""
 from __future__ import annotations
 
 import datetime as dt
@@ -28,7 +29,7 @@ def test_declaration_and_forward_only():
     row = [r for r in T.TRIALS if r[3] == "scripts/lab_close_fwd.py"]
     assert len(row) == 1 and row[0][2] == 1 and row[0][0] == W.DECLARED_ON
     assert T.total_through("scripts/lab_llm_fwd.py") + 1 == T.total_through("scripts/lab_close_fwd.py")
-    assert W.NAME in A.MEMBERS and A.DISPLAY[W.NAME].endswith(f"({W.NAME})") and W.INV in A.DAILY
+    assert W.NAME not in A.MEMBERS and W.NAME not in A.DISPLAY and W.INV in A.DAILY      # H1 — 기록 0일에 뺌(운용자)
 
 
 def test_times_follow_session_close():
@@ -146,6 +147,109 @@ def test_h2_run_through_collector_files(tmp_path):
     CM.merge_save("069500", "2026-12-03", _day({"1449": 112.0, "1450": 112.0, "1530": 112.0}), md)
     h2 = W.run(px, "2026-12-03", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS)
     assert h2["last"][0] == "2026-12-03" and "계산 불가" in h2["last"][1]["why"]
+
+
+def test_h3_h5_declaration_and_members():
+    assert (W.NAME_H3, W.NAME_H4, W.NAME_H5) == ("CLOSE-H3", "CLOSE-H4", "CLOSE-H5")
+    assert (W.VOL_DAYS, W.LEAD_MIN, W.TREND_EDGE) == (20, 30, 0.25)
+    assert W.VARIANTS == (("CLOSE-H2", None), ("CLOSE-H3", "vol"), ("CLOSE-H4", "lead"), ("CLOSE-H5", "trend"))
+    row = [r for r in T.TRIALS if r[3] == "scripts/lab_close_fwd.py#H3"]
+    assert len(row) == 1 and row[0][2] == 3 and row[0][0] == W.DECLARED_ON
+    assert T.total_through("scripts/lab_close_fwd.py#H2") + 3 == T.total_through("scripts/lab_close_fwd.py#H3")
+    assert [n for n in A.MEMBERS if n.startswith("CLOSE-")] == ["CLOSE-H2", "CLOSE-H3", "CLOSE-H4", "CLOSE-H5"]
+    assert all(A.DISPLAY[n].endswith(f"({n})") for n, _ in W.VARIANTS)
+
+
+def _b(t: str, o: float, h: float, lo: float, c: float, v: float = 100.0) -> dict:
+    return {"t": t, "o": o, "h": h, "l": lo, "c": c, "v": v}
+
+
+_LONG_B, _INV_B = _day({"1450": 102.0, "1530": 103.0}), _day({"1450": 50.0, "1530": 49.0})
+
+
+def test_h3_volume_above_median_only():
+    """오늘 개장 ~ 14:49 거래량 합 > 기준(직전 20일 중간값)일 때만. 같으면 쉼 · 기준 없음 · 개장 봉 없음도 쉼.
+    14:49 뒤 봉(마감 동시호가)의 거래량은 세지 않는다."""
+    bars = [_b("0900", 100, 100, 100, 100, 600), _b("1449", 102, 102, 102, 102, 500), _b("1530", 102, 102, 102, 102, 9e9)]
+    go = lambda ref, bs=bars: W.close_day(100.0, bs, _LONG_B, _INV_B, ma=101.0, cond="vol", vol_ref=ref)  # noqa: E731
+    assert go(1099.0)["side"] == "long"
+    x = go(1100.0)
+    assert x["side"] is None and "중간값 이하" in x["why"]                                    # 같으면 많은 게 아니다
+    assert "계산 불가" in go(None)["why"]
+    assert "거래량 모름" in go(1.0, bars[1:])["why"]                                           # 개장 봉 없음
+    assert W.day_volume(bars, time(9, 0), time(15, 30)) == 1100.0
+
+
+def test_h4_last_30min_same_direction():
+    """신호 봉 종가 ÷ 30분 전(14:19) 봉 종가 − 1 이 그날 등락과 같은 부호일 때만. 14:19 봉이 없으면 그 앞 마지막 봉."""
+    def bars(p1419, p1449, t_base="1419"):
+        return [_b("0900", 100, 100, 100, 100), _b(t_base, p1419, p1419, p1419, p1419), _b("1449", p1449, p1449, p1449, p1449)]
+    go = lambda bs, ma: W.close_day(100.0, bs, _LONG_B, _INV_B, ma=ma, cond="lead")  # noqa: E731
+    assert go(bars(101.0, 102.0), 99.0)["side"] == "long"                                     # 오른 날 · 30분도 오름
+    x = go(bars(103.0, 102.0), 99.0)
+    assert x["side"] is None and "같은 방향 아님" in x["why"]                                  # 오른 날 · 30분은 내림
+    assert go(bars(99.0, 98.0), 101.0)["side"] == "inv"                                       # 내린 날 · 30분도 내림
+    assert go(bars(97.0, 98.0), 101.0)["side"] is None                                        # 내린 날 · 30분은 오름
+    assert go(bars(102.0, 102.0), 99.0)["side"] is None                                       # 0 은 같은 방향 아님
+    assert go(bars(101.0, 102.0, "1417"), 99.0)["side"] == "long"                             # 14:19 없음 → 14:17
+    assert go(bars(103.0, 102.0, "1420"), 99.0)["side"] == "long"   # 14:20 봉은 기준이 아니다 → 09:00(100) 대비 +2%
+    x = go([_b("1449", 102, 102, 102, 102)], 99.0)
+    assert x["side"] is None and "기준 봉" in x["why"]
+
+
+def test_h5_trend_day_open_and_now_at_opposite_ends():
+    """오른 날: 시가가 범위 아래 25% 안 · 신호 가격이 위 25% 안. 내린 날은 거꾸로. 갭 뒤 되돌림 날은 거른다."""
+    go = lambda bs, ma: W.close_day(100.0, bs, _LONG_B, _INV_B, ma=ma, cond="trend")  # noqa: E731
+    up = [_b("0900", 100.0, 100.5, 99.8, 100.4), _b("1200", 100.4, 101.5, 100.3, 101.4), _b("1449", 101.8, 102.1, 101.7, 102.0)]
+    assert go(up, 99.0)["side"] == "long"                         # 범위 99.8~102.1: 시가 9% · 지금 96%
+    fade = [_b("0900", 101.8, 102.2, 101.5, 102.1), _b("1200", 102.0, 102.1, 100.0, 100.2), _b("1449", 101.0, 101.3, 100.9, 101.2)]
+    x = go(fade, 99.0)                                            # +1.2% 지만 시가가 위쪽(갭 뒤 되돌림)
+    assert x["side"] is None and "추세일 아님" in x["why"]
+    dn = [_b("0900", 100.0, 100.2, 99.5, 99.6), _b("1200", 99.6, 99.7, 98.5, 98.6), _b("1449", 98.3, 98.4, 97.9, 98.0)]
+    assert go(dn, 101.0)["side"] == "inv"                         # 범위 97.9~100.2: 시가 91% · 지금 4%
+    late = [_b("0900", 100.0, 100.5, 99.8, 100.4), _b("1449", 101.0, 103.0, 101.0, 101.5)]
+    assert go(late, 99.0)["side"] is None                         # 지금 55% — 위 끝이 아니다
+    assert "판단 불가" in go(up[1:], 99.0)["why"]                   # 개장 봉 없음
+    assert "20일선 아래" in go(up, 103.0)["why"]                    # 20일선 조건이 먼저
+
+
+def test_h3_run_through_collector_files(tmp_path):
+    """수집기가 쓴 분봉으로 거래량 기준(직전 20일 '09:00~14:49' 합의 중간값)을 잰다. 과거 날의 마감 동시호가 거래량(9e9)을
+    세면 기준이 터무니없이 커져 12-01 이 쉬게 된다. 기준 20일 중 개장 봉이 빠진 날이 있으면 '거래량 기준 계산 불가'."""
+    md = tmp_path / "minute"
+    cal = tmp_path / "cal.json"
+    cal.write_text("[]", encoding="utf-8")
+    before = _wdays("2026-11-02", 21)                                        # 11-02 ~ 11-30, 합 1000 + 10·i
+    for i, d in enumerate(before):
+        CM.merge_save("069500", d, [_b("0900", 100, 100, 100, 100, 500), _b("1449", 100, 100, 100, 100, 500 + 10 * i),
+                                    _b("1530", 100, 100, 100, 100, 9e9)], md)
+    CM.merge_save("069500", "2026-12-01", [_b("0900", 100, 100, 100, 100, 600), _b("1449", 102, 102, 102, 102, 510),
+                                           _b("1450", 102, 102, 102, 102), _b("1530", 104, 104, 104, 104, 0)], md)
+    px = {"069500": {d: {"open": 1.0, "close": 1.0} for d in before + ["2026-12-01"]}}
+    r = W.run(px, "2026-12-01", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS, cond="vol")
+    assert [(t["date"], t["side"]) for t in r["trades"]] == [("2026-12-01", "long")]   # 1110 > 중간값 (1100+1110)/2 = 1105
+    p12 = md / "069500" / "2026-12-01.json"                                  # merge_save 는 있던 봉을 안 바꾼다 → 직접
+    p12.write_text(json.dumps([{**b, "v": 500} if b["t"] == "1449" else b
+                               for b in json.loads(p12.read_text(encoding="utf-8"))]), encoding="utf-8")   # 합 1100 → 기준 이하
+    assert "중간값 이하" in W.run(px, "2026-12-01", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS, cond="vol")["last"][1]["why"]
+    p = md / "069500" / "2026-11-05.json"
+    p.write_text(json.dumps([b for b in json.loads(p.read_text(encoding="utf-8")) if b["t"] != "0900"]), encoding="utf-8")
+    x = W.run(px, "2026-12-01", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS, cond="vol")["last"][1]
+    assert "거래량 기준 계산 불가" in x["why"]
+
+
+def test_league_runs_each_variant_with_its_condition(monkeypatch):
+    """공격형 리그가 멤버마다 자기 조건으로 돌린다 — 조건을 안 넘기면 H3~H5 가 조용히 H2 와 같아진다."""
+    seen = []
+
+    def spy(px, upto, equity=W.EQUITY, minute_dir=None, calendar=None, ma_days=None, cond=None):
+        seen.append((ma_days, cond))
+        return {"curve": [], "trades": [], "missing": [], "last": None, "days": 0}
+    monkeypatch.setattr(W, "run", spy)
+    px = {"069500": {d: {"open": 1.0, "close": 1.0} for d in _wdays("2026-10-28", 3)}}
+    out = A.run_members(px, "2026-10-30", replay=lambda *a: [])
+    assert seen == [(20, None), (20, "vol"), (20, "lead"), (20, "trend")]
+    assert all("error" not in out[n] for n, _ in W.VARIANTS) and W.NAME not in out
 
 
 def test_run_without_anchor_is_empty_not_error():

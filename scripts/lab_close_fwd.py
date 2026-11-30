@@ -37,6 +37,38 @@ CLOSE-H2 — 20일선 방향 조건 (2026-11-30 선언, 운용자: "상승에 �
          그 20일 중 하루라도 마감 봉이 없으면 쉰다('20일선 계산 불가'). 분배락 치우침은 H1 과 같다.
   나머지  시각·문턱 1%·체결·비용·시작(12-01)·판정(기록 60 · 완료 거래 20) 모두 H1 과 같다. 거래가 줄어 판정이 H1 보다 늦을 수 있다.
   H1 은 비교군으로 그대로 둔다 — 같은 날을 같이 기록하므로 '20일선 조건이 도움이 됐나'를 그대로 비교할 수 있다. 장부 +1.
+
+H1 철회 (2026-11-30 저녁, 운용자 "H1은 빼줘") — 기록 0일(첫 기록 12-01 15:50 전)에 공격형 리그에서 뺐다. 함수(`close_day`·`run` 의
+  조건 없는 길)는 H2~H5 의 바탕이라 남긴다. 시험 장부의 H1 셈(1)은 지우지 않는다(선언했던 것 — 통과선은 보수적으로).
+
+CLOSE-H3·H4·H5 — 문헌 조건 (2026-11-30 저녁 선언, 운용자: "조건식을 내가 말한거 말고 논문이나 투자 대가들의 책들에서 나오는
+조건들을 추가해봐" — 기록 시작 전이라 결과를 보고 고른 조건이 아니다. 과거 분봉 이력이 없어 재 보지 않고 넣는다)
+  공통   **H2 그대로(그날 ±1% · 20일선 방향) + 조건 하나씩** — 셋을 따로 두어 'H2 에 그 조건을 더하면 나아지나'를 같은 날로 비교한다.
+         셋 다 거는 묶음은 거래가 너무 드물어(판정 거래 20번까지 수년) 두지 않는다. 나머지(시각·체결·비용·시작·판정)는 H2 와 같다.
+  H3 거래량 많은 날  Gao·Han·Li·Zhou(2018, JFE) §3.1.2 — 첫 30분 거래량 3분위로 나누면 마지막 30분 타이밍 수익이 연 1.67%(t 0.98)
+         → 6.46%(3.03) → 11.87%(3.23)로 오른다(정보를 가진 쪽이 거래 많은 때에 몰아서 산다). Yang(2022, China Finance Review
+         International) 중국 CSI300 ETF — 거래량 중간값 위 날에 마지막 1시간 모멘텀이 강하다. 오닐(William O'Neil, 『How to Make Money
+         in Stocks』)의 '팔로스루 데이'도 같은 생각 — 지수의 큰 움직임은 거래량이 실려야 진짜다.
+         규칙: KODEX200 오늘 개장 ~ 신호 봉(평소 09:00~14:49) 거래량 합 > 직전 VOL_DAYS(20)거래일 같은 시간대 거래량 합의 **중간값**.
+         그날 분봉에 개장 봉이나 신호 봉이 없으면 그날 거래량은 '모름' — 기준 20일 중 하루라도 모르면 쉰다('거래량 기준 계산 불가').
+  H4 직전 30분 같은 방향  Gao 외(2018) — 끝에서 두 번째 30분 수익(r12)은 첫 30분 수익(r1)과 따로 마지막 30분을 예측하고(둘을 같이
+         쓰면 설명력이 거의 합), **둘이 같은 부호일 때만** 사고팔면 맞힐 확률이 54% → 77%, 거래한 날만의 샤프 1.08 → 1.39(거래일은 줄어
+         연수익은 6.67% → 4.39%). Yang(2022) — 마지막 30분 바로 앞 30분이 마지막 30분을 예측. 라쉬케(Linda Raschke, 'Capturing Trend
+         Days') — 추세일엔 '마지막 1시간으로 갈수록 탄력이 붙는다'.
+         규칙: 신호 봉 종가 ÷ LEAD_MIN(30)분 전 봉(평소 14:19 봉, 없으면 그 앞 마지막 봉 — 개장 뒤) 종가 − 1 이 그날 등락 r 과 같은 부호
+         (0 이면 같은 방향이 아니다). 기준 봉이 없으면 쉰다.
+  H5 추세일   라쉬케 'Capturing Trend Days' — "추세일은 하루 범위가 넓어지고 시가와 종가가 범위의 **반대쪽 끝**에 있다", 시가 근처에서
+         되돌림이 거의 없이 한쪽으로 간다(토비 크라벨(Toby Crabel)의 범위 확장과 같은 계열). 시가를 반대 끝에 두고 지금 끝에 있는 날만
+         '하루 종일 한쪽으로 민 날' — 장 초반 갭을 메우며 거꾸로 가는 날(갭 뒤 되돌림)은 거른다.
+         규칙: 개장 ~ 신호 봉의 고가·저가 범위에서 오른 날은 시가가 **아래 TREND_EDGE(25%) 안**이고 신호 가격이 **위 25% 안**,
+         내린 날은 그 거꾸로. 라쉬케 글엔 숫자가 없다 — 4분의 1 은 우리가 정한 값(결과를 보고 고르지 않았다). 개장 봉이 없거나
+         범위가 0 이면 쉰다.
+  안 넣은 문헌 조건  변동성 높은 날(Gao 외 — 효과가 가장 크다): 그날 ±1% 문턱이 이미 같은 쪽을 고르고 거래량과 겹친다.
+         감마 음수인 날(Baltussen 외 2021 — 딜러 감마가 음수일 때만 모멘텀): 코스피200 옵션 딜러 감마 자료가 없다.
+         경기 침체·거시 지표 발표일(Gao 외): 한 해 몇 번뿐이라 판정까지 수년. 200일선(코너스(Larry Connors) 『Short Term Trading
+         Strategies That Work』): 되돌림 매매용 거름망이고, 마감 모멘텀은 오히려 하락·위기 국면에 강했다(Gao 외 · 한국 KODEX200 연구도
+         2008 위기에 강함) — 20일선 위에 또 거는 건 근거와 반대일 수 있어 뺐다.
+  장부   +3(누적 116). 공격형 멤버 16(H1 빠지고 3 들어옴) — S2 통과선은 선언한 식(멤버 수 본페로니) 그대로 오른다.
 """
 from __future__ import annotations
 
@@ -57,9 +89,14 @@ import market_session as MS  # noqa: E402
 import strategy_lab as L  # noqa: E402
 
 # ── 선언 ─────────────────────────────────────────────────────────────────────
-NAME = "CLOSE-H1"
+NAME = "CLOSE-H1"                   # 11-30 저녁 리그에서 뺌(운용자 "H1은 빼줘", 기록 0일) — 조건 없는 길은 H2~H5 의 바탕
 NAME_H2 = "CLOSE-H2"
+NAME_H3, NAME_H4, NAME_H5 = "CLOSE-H3", "CLOSE-H4", "CLOSE-H5"
 MA_DAYS = 20                        # H2 — 20일선(운용자 11-30)
+VOL_DAYS = 20                       # H3 — 거래량 기준: 직전 20거래일 같은 시간대 거래량 합의 중간값(Gao 외 2018 · Yang 2022)
+LEAD_MIN = 30                       # H4 — 신호 직전 30분이 같은 방향(Gao 외 2018 r12)
+TREND_EDGE = 0.25                   # H5 — 시가는 반대 끝 25% 안, 신호 가격은 이쪽 끝 25% 안(라쉬케 추세일 — 숫자는 우리가 정함)
+VARIANTS = ((NAME_H2, None), (NAME_H3, "vol"), (NAME_H4, "lead"), (NAME_H5, "trend"))   # 리그 멤버 — 모두 20일선 조건 위에
 SIGNAL = LONG = "069500"
 INV = "114800"
 THRESH_PCT = 1.0
@@ -93,10 +130,60 @@ def times(close_t) -> tuple[str, str, str, str]:
 NO_FILTER = object()                # H1 — 20일선 조건 없음(None 은 'H2 인데 20일선을 못 구함')
 
 
+def _session_bars(bars: list[dict], open_t, t_sig: str) -> list[dict]:
+    """개장 봉 ~ 신호 봉(둘 다 포함). 개장 전·신호 뒤 봉은 뺀다."""
+    o = _hhmm(open_t)
+    return [b for b in bars if o <= b["t"] <= t_sig]
+
+
+def day_volume(bars: list[dict], open_t, close_t) -> float | None:
+    """H3 — 개장 ~ 신호 봉 거래량 합. 개장 봉이나 신호 봉이 없으면 None(그날 분봉이 온전한지 모른다)."""
+    t_sig = times(close_t)[0]
+    w = _session_bars(bars, open_t, t_sig)
+    ts = {b["t"] for b in w}
+    if _hhmm(open_t) not in ts or t_sig not in ts:
+        return None
+    return float(sum(b["v"] for b in w))
+
+
+def cond_block(cond: str, side: str, sig_c: float, sig_bars: list[dict], open_t, close_t,
+               vol_ref: float | None) -> str | None:
+    """H3~H5 조건 — 맞으면 None, 아니면 쉬는 이유. side 는 그날 등락 방향('long'|'inv')."""
+    t_sig = times(close_t)[0]
+    if cond == "vol":
+        if vol_ref is None:
+            return f"거래량 기준 계산 불가(직전 {VOL_DAYS}일 분봉 부족, 쉼)"
+        v = day_volume(sig_bars, open_t, close_t)
+        if v is None:
+            return "오늘 거래량 모름(개장 봉 없음, 쉼)"
+        return None if v > vol_ref else f"거래량 {v / vol_ref:.0%} — 직전 {VOL_DAYS}일 중간값 이하(쉼)"
+    if cond == "lead":
+        t_lead = _hhmm(_shift(_shift(close_t, -(AUCTION_MIN + WINDOW_MIN + 1)), -LEAD_MIN))
+        base = [b for b in _session_bars(sig_bars, open_t, t_sig) if b["t"] <= t_lead]
+        if not base:
+            return f"직전 {LEAD_MIN}분 기준 봉({t_lead}) 없음(쉼)"
+        r_lead = sig_c / base[-1]["c"] - 1
+        same = r_lead > 0 if side == "long" else r_lead < 0
+        return None if same else f"직전 {LEAD_MIN}분 {r_lead:+.2%} — 같은 방향 아님(쉼)"
+    if cond == "trend":
+        w = _session_bars(sig_bars, open_t, t_sig)
+        first = next((b for b in w if b["t"] == _hhmm(open_t)), None)
+        hi, lo = (max(b["h"] for b in w), min(b["l"] for b in w)) if w else (0.0, 0.0)
+        if first is None or hi <= lo:
+            return "추세일 판단 불가(개장 봉 없음·범위 0, 쉼)"
+        p_open, p_now = (first["o"] - lo) / (hi - lo), (sig_c - lo) / (hi - lo)
+        ok = (p_open <= TREND_EDGE and p_now >= 1 - TREND_EDGE) if side == "long" else \
+             (p_open >= 1 - TREND_EDGE and p_now <= TREND_EDGE)
+        return None if ok else f"추세일 아님(범위 안 시가 {p_open:.0%} · 지금 {p_now:.0%}, 쉼)"
+    raise ValueError(f"모르는 조건 {cond!r}")
+
+
 def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[dict], inv_bars: list[dict],
-              close_t=MS.NORMAL_CLOSE, ma=NO_FILTER) -> dict:
+              close_t=MS.NORMAL_CLOSE, ma=NO_FILTER, cond: str | None = None, vol_ref: float | None = None,
+              open_t=MS.NORMAL_OPEN) -> dict:
     """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), 'r': 그날 등락, ...}. 순수 함수.
-    ma: NO_FILTER(H1) · 숫자(H2 — 신호 가격이 그 위면 롱만, 아래면 인버스만) · None(H2 인데 20일선 계산 불가 → 쉼)."""
+    ma: NO_FILTER(H1) · 숫자(H2 — 신호 가격이 그 위면 롱만, 아래면 인버스만) · None(H2 인데 20일선 계산 불가 → 쉼).
+    cond: None(H2) · 'vol'(H3, vol_ref = 직전 20일 중간값) · 'lead'(H4) · 'trend'(H5) — 20일선 조건 뒤에 본다."""
     t_sig, t_in, t_grace, t_close = times(close_t)
     if not prev_close:
         return {"side": None, "ret": 0.0, "why": "전 거래일 마감 봉 없음(쉼)"}
@@ -114,7 +201,11 @@ def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[di
             return {"side": None, "ret": 0.0, "r": r, "ma": ma, "why": f"오른 날이지만 {MA_DAYS}일선 아래(쉼)"}
         if side == "inv" and not s["c"] < ma:
             return {"side": None, "ret": 0.0, "r": r, "ma": ma, "why": f"내린 날이지만 {MA_DAYS}일선 위(쉼)"}
-    pb = {b["t"]: b for b in (long_bars if side == "long" else inv_bars)}
+    if cond is not None:
+        why = cond_block(cond, side, s["c"], sig_bars, open_t, close_t, vol_ref)
+        if why:
+            return {"side": None, "ret": 0.0, "r": r, "why": why}
+    pb ={b["t"]: b for b in (long_bars if side == "long" else inv_bars)}
     t_entry = next((t for t in sorted(pb) if t_in <= t <= t_grace), None)
     if t_entry is None:
         return {"side": side, "ret": 0.0, "r": r, "why": "상품 진입 봉 없음(쉼)"}
@@ -152,16 +243,31 @@ def ma_before(day: str, all_dates: list[str], minute_dir: Path, calendar: Path, 
     return None if any(c is None for c in closes) else sum(closes) / n
 
 
+def vol_ref_before(day: str, all_dates: list[str], minute_dir: Path, calendar: Path, n: int = VOL_DAYS,
+                   cache: dict | None = None) -> float | None:
+    """H3 — day 직전 n 거래일의 '개장 ~ 신호 봉' 거래량 합의 중간값(각 날 자기 장 시간). 하루라도 모르면 None."""
+    prev = [d for d in all_dates if d < day][-n:]
+    if len(prev) < n:
+        return None
+    cache = {} if cache is None else cache
+    for d in prev:
+        if d not in cache:
+            s = MS.session_for(d, calendar)
+            cache[d] = day_volume(_load(minute_dir, SIGNAL, d), s.open, s.close)
+    vols = [cache[d] for d in prev]
+    return None if any(v is None for v in vols) else statistics.median(vols)
+
+
 def run(px: dict, upto: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE_DIR,
-        calendar: Path = MS.CALENDAR_FILE, ma_days: int | None = None) -> dict:
+        calendar: Path = MS.CALENDAR_FILE, ma_days: int | None = None, cond: str | None = None) -> dict:
     """ANCHOR 부터 upto 까지 그림자 기록. 거래일 = KODEX200 일봉 날짜, 그날 분봉이 없으면 '분봉 없음'(곡선에 안 넣는다 — ORB 와 같다).
-    ma_days=None 이면 H1, MA_DAYS 면 H2(20일선 방향 조건)."""
+    ma_days=None 이면 조건 없음(옛 H1), MA_DAYS 면 H2(20일선 방향 조건). cond 는 그 위의 문헌 조건(H3 'vol' · H4 'lead' · H5 'trend')."""
     all_dates = sorted(d for d in px.get(F.BASE, {}) if d <= upto)
     dates = L.calendar(px.get(F.BASE, {}), ANCHOR, upto)
     curve, done, missing, last = [(ANCHOR, equity)], [], [], None
     if not dates or dates[0] != ANCHOR:
         return {"curve": [], "trades": [], "missing": [], "last": None, "days": 0}
-    nav, cache = equity, {}
+    nav, cache, vcache = equity, {}, {}
     for prev, d in zip(dates, dates[1:]):
         if d < START:
             continue
@@ -169,10 +275,12 @@ def run(px: dict, upto: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE
         if not sig:
             missing.append(d)
             continue
-        close_t = MS.session_for(d, calendar).close
+        sess = MS.session_for(d, calendar)
         prev_close = _close_px(_load(minute_dir, SIGNAL, prev), MS.session_for(prev, calendar).close)
         ma = NO_FILTER if ma_days is None else ma_before(d, all_dates, minute_dir, calendar, ma_days, cache)
-        x = close_day(prev_close, sig, _load(minute_dir, LONG, d), _load(minute_dir, INV, d), close_t, ma)
+        vol_ref = vol_ref_before(d, all_dates, minute_dir, calendar, VOL_DAYS, vcache) if cond == "vol" else None
+        x = close_day(prev_close, sig, _load(minute_dir, LONG, d), _load(minute_dir, INV, d), sess.close, ma,
+                      cond, vol_ref, sess.open)
         nav *= 1 + x["ret"]
         curve.append((d, nav))
         if "entry" in x:

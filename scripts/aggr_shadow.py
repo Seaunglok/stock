@@ -11,8 +11,10 @@ I3 리그(i3_shadow)와 따로 둔다 — I3 리그는 입장 조건(E1~E3)·정
         — 2주 기록의 약점에서 만든 변형(운용자 11-10 선택), 앞으로만
         FLOW-S1 (외국인 극단 순매도 뒤 인버스 20일, lab_flow_fwd, 11-24 신호~) · LLM-N1 (Claude 뉴스 판단 5일 양방향,
         lab_llm_fwd, 11-26 판단~ — 운용자 11-25 "바로 후보로") — 앞으로만
-        CLOSE-H1 (마감 헤지 수요 따라가기 — 그날 ±1% 면 마지막 30분 같은 방향, lab_close_fwd, 12-01~ — 운용자 11-30 "넣어줘") ·
-        CLOSE-H2 (H1 + 20일선 방향 조건 — 위면 롱만·아래면 인버스만, 운용자 11-30 "조건이 더 붙어야지") — 앞으로만
+        CLOSE-H2 (마감 헤지 수요 따라가기 — 그날 ±1% 면 마지막 30분 같은 방향 + 20일선 방향 조건(위면 롱만·아래면 인버스만),
+        lab_close_fwd, 12-01~ — 운용자 11-30 "넣어줘" → "조건이 더 붙어야지") · CLOSE-H3·H4·H5 (H2 + 문헌 조건 하나씩:
+        거래량 많은 날 · 직전 30분 같은 방향 · 추세일 — 운용자 11-30 "논문이나 투자 대가들의 책들에서 나오는 조건") — 앞으로만.
+        조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺐다(운용자 "H1은 빼줘").
   조건  모두 50만원 출발. 판정은 각 lab 의 선언(ORB: 60영업일 누적>0·MDD≤30% / FEAR: lab_fear.verdict /
         HH1: ORB 와 같은 60영업일·누적>0·MDD≤30% — 입장 조건 P2·P3·P5 미달을 알고 넣었으니 앞으로의 기록만이 근거).
 
@@ -38,7 +40,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
         sys.path.insert(0, _p)
 
 import atomic_io as AIO  # noqa: E402
-import lab_close_fwd as CW  # noqa: E402  — 마감 헤지 수요 따라가기(CLOSE-H1, 11-30 선언, 12-01 부터 앞으로만)
+import lab_close_fwd as CW  # noqa: E402  — 마감 헤지 수요 따라가기(CLOSE-H2~H5, 11-30 선언, 12-01 부터 앞으로만)
 import lab_fear as F  # noqa: E402
 import lab_flow_fwd as FW  # noqa: E402  — 외국인 극단 순매도 뒤 인버스 20일(아이디어 10번, 11-23 선언, 11-24 신호부터 앞으로만)
 import lab_llm_fwd as LW  # noqa: E402  — Claude 뉴스 판단 5일 양방향(LLM-N1, 11-25 선언, 11-26 판단부터 앞으로만)
@@ -60,7 +62,7 @@ EXCEPTIONS = {   # 입장 조건 밖으로 들어온 멤버 — 운용자 결정
     "HH1": "운용자 예외(10-29): '넣어줘' — 3세대 P2(연 16.5% < 21.75%)·P3·P5 미달. 연수익÷MDD 0.85~1.13 · "
            "P4(롤링 3년 > 0) 첫 통과라 앞으로의 기록으로 본다. 1998~ 장기 MDD 26.4%·3년 최악 −24.6% 를 알고 넣음",
 }
-MEMBERS = tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME, CW.NAME, CW.NAME_H2)
+MEMBERS = tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME) + tuple(n for n, _ in CW.VARIANTS)
 # Notion 표시 이름(「풀네임(줄임말)」) — 멤버를 늘리면 여기 함께(테스트가 빠짐을 잡는다) + Notion 공격형 리그 멤버DB 1행.
 # 11-12 리팩터링: 전엔 i3_notion_sync.AGGR_DISPLAY 에 따로 있었다(지금은 그 이름이 이것을 가리킨다).
 DISPLAY = {
@@ -76,8 +78,10 @@ DISPLAY = {
     "HH1": "한미 반반 × 한국 2배(HH1)",
     FW.NAME: "외국인 극단 순매도 뒤 인버스 20일(FLOW-S1)",
     LW.NAME: "Claude 뉴스 판단 5일 양방향(LLM-N1)",
-    CW.NAME: "마감 헤지 수요 따라가기(CLOSE-H1)",
     CW.NAME_H2: "마감 헤지 수요 따라가기 20일선 방향(CLOSE-H2)",
+    CW.NAME_H3: "마감 헤지 수요 20일선 + 거래량 많은 날(CLOSE-H3)",
+    CW.NAME_H4: "마감 헤지 수요 20일선 + 직전 30분 같은 방향(CLOSE-H4)",
+    CW.NAME_H5: "마감 헤지 수요 20일선 + 추세일(CLOSE-H5)",
 }
 
 
@@ -210,9 +214,9 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
                                  r["curve"], cash, upto)
     except Exception as e:          # noqa: BLE001
         out[LW.NAME] = {"error": f"{type(e).__name__}: {e}"}
-    for name, ma_days in ((CW.NAME, None), (CW.NAME_H2, CW.MA_DAYS)):    # H2 = H1 + 20일선 방향 조건(운용자 11-30)
+    for name, cond in CW.VARIANTS:      # H2 = 20일선 방향 · H3~H5 = H2 + 문헌 조건 하나씩(운용자 11-30)
         try:
-            r = CW.run(px, upto, equity=equity, ma_days=ma_days)
+            r = CW.run(px, upto, equity=equity, ma_days=CW.MA_DAYS, cond=cond)
             today = None
             if r["last"] and r["last"][0] == upto:
                 x = r["last"][1]

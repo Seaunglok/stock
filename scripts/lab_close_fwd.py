@@ -28,6 +28,15 @@
   알고 넣는 치우침  분봉은 수정주가가 아니다 — KODEX200 분배락일(1년 4번)엔 r 에 분배금만큼 하락이 섞인다(그대로 둔다, 기록엔 표시).
   정지선 그림자 MDD 30%(공격형 리그 공통 `aggr_shadow.stop_alerts`).
   장부   `lab_trials` +1(앞으로만도 센다).
+
+CLOSE-H2 — 20일선 방향 조건 (2026-11-30 선언, 운용자: "상승에 살꺼면 20일선 위에 있을때를 하거나 하락에 살꺼면 20일선 아래에
+있거나 조건이 더 붙어야지" — **기록 시작 전**(H1 성적 0일)이라 결과를 보고 고른 조건이 아니다)
+  바뀌는 것만  H1 신호가 난 날, 신호 가격(진입 직전 1분봉 종가)이 20일선(MA_DAYS) **위일 때만 KODEX200**, **아래일 때만 인버스**.
+         어긋나면 쉰다(하락 추세 속 하루 반등·상승 추세 속 하루 급락은 따라가지 않는다 — 추세와 같은 쪽 강제 주문만 탄다).
+  20일선 직전 MA_DAYS(20)거래일의 마감 봉(평소 1530 동시호가) 종가 평균 — 신호와 **같은 분봉 원자료**(수정주가 일봉과 섞지 않는다).
+         그 20일 중 하루라도 마감 봉이 없으면 쉰다('20일선 계산 불가'). 분배락 치우침은 H1 과 같다.
+  나머지  시각·문턱 1%·체결·비용·시작(12-01)·판정(기록 60 · 완료 거래 20) 모두 H1 과 같다. 거래가 줄어 판정이 H1 보다 늦을 수 있다.
+  H1 은 비교군으로 그대로 둔다 — 같은 날을 같이 기록하므로 '20일선 조건이 도움이 됐나'를 그대로 비교할 수 있다. 장부 +1.
 """
 from __future__ import annotations
 
@@ -49,6 +58,8 @@ import strategy_lab as L  # noqa: E402
 
 # ── 선언 ─────────────────────────────────────────────────────────────────────
 NAME = "CLOSE-H1"
+NAME_H2 = "CLOSE-H2"
+MA_DAYS = 20                        # H2 — 20일선(운용자 11-30)
 SIGNAL = LONG = "069500"
 INV = "114800"
 THRESH_PCT = 1.0
@@ -79,9 +90,13 @@ def times(close_t) -> tuple[str, str, str, str]:
     return _hhmm(_shift(entry, -1)), _hhmm(entry), _hhmm(_shift(entry, ENTRY_GRACE - 1)), _hhmm(close_t)
 
 
+NO_FILTER = object()                # H1 — 20일선 조건 없음(None 은 'H2 인데 20일선을 못 구함')
+
+
 def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[dict], inv_bars: list[dict],
-              close_t=MS.NORMAL_CLOSE) -> dict:
-    """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), 'r': 그날 등락, ...}. 순수 함수."""
+              close_t=MS.NORMAL_CLOSE, ma=NO_FILTER) -> dict:
+    """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), 'r': 그날 등락, ...}. 순수 함수.
+    ma: NO_FILTER(H1) · 숫자(H2 — 신호 가격이 그 위면 롱만, 아래면 인버스만) · None(H2 인데 20일선 계산 불가 → 쉼)."""
     t_sig, t_in, t_grace, t_close = times(close_t)
     if not prev_close:
         return {"side": None, "ret": 0.0, "why": "전 거래일 마감 봉 없음(쉼)"}
@@ -92,6 +107,13 @@ def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[di
     if abs(r) * 100 < THRESH_PCT:
         return {"side": None, "ret": 0.0, "r": r, "why": f"등락 {r:+.2%} — {THRESH_PCT:g}% 미만(쉼)"}
     side = "long" if r > 0 else "inv"
+    if ma is not NO_FILTER:
+        if ma is None:
+            return {"side": None, "ret": 0.0, "r": r, "why": f"{MA_DAYS}일선 계산 불가(분봉 부족, 쉼)"}
+        if side == "long" and not s["c"] > ma:
+            return {"side": None, "ret": 0.0, "r": r, "ma": ma, "why": f"오른 날이지만 {MA_DAYS}일선 아래(쉼)"}
+        if side == "inv" and not s["c"] < ma:
+            return {"side": None, "ret": 0.0, "r": r, "ma": ma, "why": f"내린 날이지만 {MA_DAYS}일선 위(쉼)"}
     pb = {b["t"]: b for b in (long_bars if side == "long" else inv_bars)}
     t_entry = next((t for t in sorted(pb) if t_in <= t <= t_grace), None)
     if t_entry is None:
@@ -116,14 +138,30 @@ def _close_px(bars: list[dict], close_t) -> float | None:
     return b["c"] if b else None
 
 
+def ma_before(day: str, all_dates: list[str], minute_dir: Path, calendar: Path, n: int = MA_DAYS,
+              cache: dict | None = None) -> float | None:
+    """day 직전 n 거래일의 마감 봉 종가 평균(분봉 원자료). 하루라도 없으면 None. cache: 날짜 → 마감 종가(한 실행 안에서 재사용)."""
+    prev = [d for d in all_dates if d < day][-n:]
+    if len(prev) < n:
+        return None
+    cache = {} if cache is None else cache
+    for d in prev:
+        if d not in cache:
+            cache[d] = _close_px(_load(minute_dir, SIGNAL, d), MS.session_for(d, calendar).close)
+    closes = [cache[d] for d in prev]
+    return None if any(c is None for c in closes) else sum(closes) / n
+
+
 def run(px: dict, upto: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE_DIR,
-        calendar: Path = MS.CALENDAR_FILE) -> dict:
-    """ANCHOR 부터 upto 까지 그림자 기록. 거래일 = KODEX200 일봉 날짜, 그날 분봉이 없으면 '분봉 없음'(곡선에 안 넣는다 — ORB 와 같다)."""
+        calendar: Path = MS.CALENDAR_FILE, ma_days: int | None = None) -> dict:
+    """ANCHOR 부터 upto 까지 그림자 기록. 거래일 = KODEX200 일봉 날짜, 그날 분봉이 없으면 '분봉 없음'(곡선에 안 넣는다 — ORB 와 같다).
+    ma_days=None 이면 H1, MA_DAYS 면 H2(20일선 방향 조건)."""
+    all_dates = sorted(d for d in px.get(F.BASE, {}) if d <= upto)
     dates = L.calendar(px.get(F.BASE, {}), ANCHOR, upto)
     curve, done, missing, last = [(ANCHOR, equity)], [], [], None
     if not dates or dates[0] != ANCHOR:
         return {"curve": [], "trades": [], "missing": [], "last": None, "days": 0}
-    nav = equity
+    nav, cache = equity, {}
     for prev, d in zip(dates, dates[1:]):
         if d < START:
             continue
@@ -133,7 +171,8 @@ def run(px: dict, upto: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE
             continue
         close_t = MS.session_for(d, calendar).close
         prev_close = _close_px(_load(minute_dir, SIGNAL, prev), MS.session_for(prev, calendar).close)
-        x = close_day(prev_close, sig, _load(minute_dir, LONG, d), _load(minute_dir, INV, d), close_t)
+        ma = NO_FILTER if ma_days is None else ma_before(d, all_dates, minute_dir, calendar, ma_days, cache)
+        x = close_day(prev_close, sig, _load(minute_dir, LONG, d), _load(minute_dir, INV, d), close_t, ma)
         nav *= 1 + x["ret"]
         curve.append((d, nav))
         if "entry" in x:

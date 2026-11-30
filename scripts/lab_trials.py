@@ -64,6 +64,7 @@ TRIALS: list[tuple[str, str, int, str]] = [
     ("2026-11-25", "Claude 뉴스 판단 L1(부정 → 뒤 5일 약함)·L2(긍정 → 뒤 5일 강함)(앞으로만, 판정 120거래일)", 2, "scripts/llm_news.py"),
     ("2026-11-25", "Claude 뉴스 판단 5일 양방향 LLM-N1(공격형 리그 앞으로만, 운용자 '바로 후보로')", 1, "scripts/lab_llm_fwd.py"),
     ("2026-11-30", "마감 헤지 수요 따라가기 CLOSE-H1(공격형 리그 앞으로만, 아이디어 장부 18번)", 1, "scripts/lab_close_fwd.py"),
+    ("2026-11-30", "CLOSE-H2 = H1 + 20일선 방향 조건(운용자 제안, 기록 시작 전 — 앞으로만)", 1, "scripts/lab_close_fwd.py#H2"),
 ]
 
 

@@ -96,6 +96,58 @@ def test_verdict_after_enough_days_and_trades():
     assert not W.verdict(curve, [{"ret": 0.01}] * 19)["judged"]
 
 
+def test_h2_declaration():
+    assert (W.NAME_H2, W.MA_DAYS) == ("CLOSE-H2", 20)
+    row = [r for r in T.TRIALS if r[3] == "scripts/lab_close_fwd.py#H2"]
+    assert len(row) == 1 and row[0][2] == 1 and row[0][0] == W.DECLARED_ON
+    assert T.total_through("scripts/lab_close_fwd.py") + 1 == T.total_through("scripts/lab_close_fwd.py#H2")
+    assert W.NAME_H2 in A.MEMBERS and A.DISPLAY[W.NAME_H2].endswith(f"({W.NAME_H2})")
+
+
+def test_h2_trend_filter_four_cases():
+    """20일선 위면 롱만, 아래면 인버스만 — 어긋나면 쉰다. 20일선을 못 구하면 쉰다(H1 은 조건 없음)."""
+    long_b, inv_b = _day({"1450": 102.0, "1530": 103.0}), _day({"1450": 50.0, "1530": 49.0})
+    up, dn = _day({"1449": 102.0}), _day({"1449": 98.0})
+    assert W.close_day(100.0, up, long_b, inv_b, ma=101.0)["side"] == "long"                  # 위 · 오른 날 → 롱
+    x = W.close_day(100.0, up, long_b, inv_b, ma=103.0)
+    assert x["side"] is None and x["ret"] == 0.0 and "20일선 아래" in x["why"]               # 아래 · 오른 날 → 쉼
+    assert W.close_day(100.0, dn, long_b, inv_b, ma=99.0)["side"] == "inv"                    # 아래 · 내린 날 → 인버스
+    x = W.close_day(100.0, dn, long_b, inv_b, ma=97.0)
+    assert x["side"] is None and "20일선 위" in x["why"]                                     # 위 · 내린 날 → 쉼
+    assert "계산 불가" in W.close_day(100.0, up, long_b, inv_b, ma=None)["why"]
+    assert W.close_day(100.0, up, long_b, inv_b)["side"] == "long"                            # H1 — 조건 없음
+    assert W.close_day(100.0, _day({"1449": 101.0}), long_b, inv_b, ma=101.0)["side"] is None  # 20일선과 같으면 위가 아니다
+
+
+def test_h2_run_through_collector_files(tmp_path):
+    """수집기(merge_save)가 쓴 분봉으로 20일선을 잰다.
+    11-02~11-30(21일) 마감 100 → 12-01: +2%·20일선(100) 위 → 롱(H1·H2 둘 다), 마감 110.
+    12-02: −1.8%(110 → 108) 이지만 20일선 (100×19 + 110)/20 = 100.5 위 → H2 쉼 · H1 인버스.
+    12-03: 앞 20일(11-05~12-02) 중 11-05 를 지우면 H2 는 '20일선 계산 불가'로 쉰다."""
+    md = tmp_path / "minute"
+    cal = tmp_path / "cal.json"
+    cal.write_text("[]", encoding="utf-8")
+    before = _wdays("2026-11-02", 21)
+    assert before[-1] == W.ANCHOR
+    for d in before:
+        CM.merge_save("069500", d, _day({"1530": 100.0}), md)
+    CM.merge_save("069500", "2026-12-01", _day({"1449": 102.0, "1450": 102.0, "1530": 110.0}), md)
+    CM.merge_save("069500", "2026-12-02", _day({"1449": 108.0, "1450": 108.0, "1530": 108.0}), md)
+    CM.merge_save("114800", "2026-12-02", _day({"1450": 50.0, "1530": 50.5}), md)
+    days = before + _wdays("2026-12-01", 3)
+    px = {"069500": {d: {"open": 1.0, "close": 1.0} for d in days}}
+    h2 = W.run(px, "2026-12-02", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS)
+    h1 = W.run(px, "2026-12-02", minute_dir=md, calendar=cal)
+    assert [(t["date"], t["side"]) for t in h2["trades"]] == [("2026-12-01", "long")]
+    assert h2["last"][0] == "2026-12-02" and "20일선 위" in h2["last"][1]["why"]
+    assert abs(h2["last"][1]["ma"] - 100.5) < 1e-9
+    assert [(t["date"], t["side"]) for t in h1["trades"]] == [("2026-12-01", "long"), ("2026-12-02", "inv")]
+    (md / "069500" / "2026-11-05.json").unlink()
+    CM.merge_save("069500", "2026-12-03", _day({"1449": 112.0, "1450": 112.0, "1530": 112.0}), md)
+    h2 = W.run(px, "2026-12-03", minute_dir=md, calendar=cal, ma_days=W.MA_DAYS)
+    assert h2["last"][0] == "2026-12-03" and "계산 불가" in h2["last"][1]["why"]
+
+
 def test_run_without_anchor_is_empty_not_error():
     """기존 공격형 시험 자료(11-30 없음)로 리그를 돌려도 멈추지 않는다 — 빈 기록."""
     flat = {d: {"open": 100.0, "close": 100.0} for d in _wdays("2026-10-28", 5)}

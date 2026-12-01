@@ -15,6 +15,8 @@ I3 리그(i3_shadow)와 따로 둔다 — I3 리그는 입장 조건(E1~E3)·정
         lab_close_fwd, 12-01~ — 운용자 11-30 "넣어줘" → "조건이 더 붙어야지") · CLOSE-H3·H4·H5 (H2 + 문헌 조건 하나씩:
         거래량 많은 날 · 직전 30분 같은 방향 · 추세일 — 운용자 11-30 "논문이나 투자 대가들의 책들에서 나오는 조건") — 앞으로만.
         조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺐다(운용자 "H1은 빼줘").
+        SCAN-S1 · SCAN-S2 (단타 대상 ETF 스캐너 — 비과세 국내 14 ETF 중 그날 첫 5분 상대 거래량 1위의 5분 고가 돌파, 손절만 다름:
+        S1 ATR 10%(논문 그대로) · S2 범위 저가, lab_scan_fwd, 12-01 선언 — 운용자 "만들어줘") — 14 종목 분봉이 모인 날부터 앞으로만.
   조건  모두 50만원 출발. 판정은 각 lab 의 선언(ORB: 60영업일 누적>0·MDD≤30% / FEAR: lab_fear.verdict /
         HH1: ORB 와 같은 60영업일·누적>0·MDD≤30% — 입장 조건 P2·P3·P5 미달을 알고 넣었으니 앞으로의 기록만이 근거).
 
@@ -45,6 +47,7 @@ import lab_fear as F  # noqa: E402
 import lab_flow_fwd as FW  # noqa: E402  — 외국인 극단 순매도 뒤 인버스 20일(아이디어 10번, 11-23 선언, 11-24 신호부터 앞으로만)
 import lab_llm_fwd as LW  # noqa: E402  — Claude 뉴스 판단 5일 양방향(LLM-N1, 11-25 선언, 11-26 판단부터 앞으로만)
 import lab_orb as B  # noqa: E402
+import lab_scan_fwd as SC  # noqa: E402  — 단타 대상 ETF 스캐너(SCAN-S1·S2, 12-01 선언, 14 종목 분봉이 모인 날부터 앞으로만)
 import league_stats as S  # noqa: E402  — ㉔ S2: 판정은 각 lab 선언 그대로, '실계좌 재검토 자격'에만 통계 조건(2027-01~)
 import strategy_lab as L  # noqa: E402
 
@@ -62,7 +65,8 @@ EXCEPTIONS = {   # 입장 조건 밖으로 들어온 멤버 — 운용자 결정
     "HH1": "운용자 예외(10-29): '넣어줘' — 3세대 P2(연 16.5% < 21.75%)·P3·P5 미달. 연수익÷MDD 0.85~1.13 · "
            "P4(롤링 3년 > 0) 첫 통과라 앞으로의 기록으로 본다. 1998~ 장기 MDD 26.4%·3년 최악 −24.6% 를 알고 넣음",
 }
-MEMBERS = tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME) + tuple(n for n, _ in CW.VARIANTS)
+MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME) + tuple(n for n, _ in CW.VARIANTS)
+           + tuple(n for n, _ in SC.VARIANTS))
 # Notion 표시 이름(「풀네임(줄임말)」) — 멤버를 늘리면 여기 함께(테스트가 빠짐을 잡는다) + Notion 공격형 리그 멤버DB 1행.
 # 11-12 리팩터링: 전엔 i3_notion_sync.AGGR_DISPLAY 에 따로 있었다(지금은 그 이름이 이것을 가리킨다).
 DISPLAY = {
@@ -82,6 +86,8 @@ DISPLAY = {
     CW.NAME_H3: "마감 헤지 수요 20일선 + 거래량 많은 날(CLOSE-H3)",
     CW.NAME_H4: "마감 헤지 수요 20일선 + 직전 30분 같은 방향(CLOSE-H4)",
     CW.NAME_H5: "마감 헤지 수요 20일선 + 추세일(CLOSE-H5)",
+    SC.NAME_S1: "단타 대상 ETF 스캐너 상대 거래량 1위 돌파·ATR 손절(SCAN-S1)",
+    SC.NAME_S2: "단타 대상 ETF 스캐너 상대 거래량 1위 돌파·범위 저가 손절(SCAN-S2)",
 }
 
 
@@ -228,6 +234,19 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
             out[name] = with_stat({**_record(r["curve"], equity), "days": r["days"], "trades": len(r["trades"]),
                                    "missing": r["missing"], "today": today,
                                    "verdict": CW.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
+        except Exception as e:      # noqa: BLE001
+            out[name] = {"error": f"{type(e).__name__}: {e}"}
+    for name, mode in SC.VARIANTS:      # S1 = ATR 10% 손절(논문 그대로) · S2 = 범위 저가 손절(같은 저자 2023)
+        try:
+            r = SC.run(px, upto, mode, equity=equity)
+            today = None
+            if r["last"] and r["last"][0] == upto:
+                x = r["last"][1]
+                today = (f"{x['code']} 상대 거래량 {x['rel']:.1f}배 · {x['how']} {x['ret'] * 100:+.2f}%"
+                         if "entry" in x else x.get("why", "쉼"))
+            out[name] = with_stat({**_record(r["curve"], equity), "days": r["days"], "trades": len(r["trades"]),
+                                   "missing": r["missing"], "warm": len(r["warm"]), "today": today,
+                                   "verdict": SC.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
         except Exception as e:      # noqa: BLE001
             out[name] = {"error": f"{type(e).__name__}: {e}"}
     return out

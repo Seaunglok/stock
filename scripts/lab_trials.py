@@ -68,6 +68,8 @@ TRIALS: list[tuple[str, str, int, str]] = [
     ("2026-11-30", "CLOSE-H2 = H1 + 20일선 방향 조건(운용자 제안, 기록 시작 전 — 앞으로만)", 1, "scripts/lab_close_fwd.py#H2"),
     ("2026-11-30", "CLOSE-H3·H4·H5 = H2 + 문헌 조건 하나씩(거래량 많은 날 · 직전 30분 같은 방향 · 추세일)(앞으로만)", 3,
      "scripts/lab_close_fwd.py#H3"),
+    ("2026-12-01", "단타 대상 ETF 스캐너 SCAN-S1(상대 거래량 1위 5분 고가 돌파 · ATR 10% 손절, 논문 그대로)·S2(범위 저가 손절)"
+                   "(공격형 리그 앞으로만, 아이디어 장부 19번)", 2, "scripts/lab_scan_fwd.py"),
 ]
 
 

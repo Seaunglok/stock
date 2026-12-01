@@ -104,19 +104,37 @@ def listing():
     return fdr.StockListing("ETF/KR")
 
 
-def bars(code: str, asof: str):
-    """일봉(종가·거래량) — 캐시 우선. asof 까지만."""
+def _kiwoom_bars(code: str, asof: str):
+    """키움 일봉(ka10081, 수정주가) — FDR 이 새 형식 코드(0167A0 등 숫자+영문)를 못 줄 때. 못 받으면 예외(빈 것으로 믿지 않는다)."""
     import pandas as pd
-    p = CACHE_DIR / asof / f"{code}.csv"
-    if p.exists():
-        df = pd.read_csv(p, index_col=0, parse_dates=True)
-    else:
+    import kiwoom_read as K
+    r = asyncio.run(K.call(K.API["daily"], {"stk_cd": code, "base_dt": asof.replace("-", ""), "upd_stkpc_tp": "1"}))
+    rows = (r.data.get("stk_dt_pole_chart_qry") or []) if r.ok else []
+    if not rows:
+        raise RuntimeError(f"키움 일봉 없음({r.status} {r.detail[:60]})")
+    idx = pd.to_datetime([x["dt"] for x in rows], format="%Y%m%d")
+    df = pd.DataFrame({"Close": [K.num(x, "cur_prc", abs_val=True) for x in rows],
+                       "Volume": [K.num(x, "trde_qty") for x in rows]}, index=idx).sort_index()
+    return df[df.index >= pd.Timestamp(asof) - pd.Timedelta(days=260)]
+
+
+def bars(code: str, asof: str):
+    """(일봉(종가·거래량), 출처) — 캐시 우선. asof 까지만. FDR 이 못 주면 키움(12-01 구현 수정: 새 형식 코드 122개를 FDR 이
+    HTTPError 로 못 줬다 — SOL AI반도체TOP2플러스·단일종목 레버리지 등 큰 것이 섞여 있어 빼면 결과가 틀린다)."""
+    import pandas as pd
+    p, pk = CACHE_DIR / asof / f"{code}.csv", CACHE_DIR / asof / f"{code}.kiwoom.csv"
+    if p.exists() or pk.exists():
+        df = pd.read_csv(p if p.exists() else pk, index_col=0, parse_dates=True)
+        return df[df.index <= asof], ("FDR" if p.exists() else "키움")
+    try:
         import FinanceDataReader as fdr
         start = (date.fromisoformat(asof) - timedelta(days=260)).isoformat()
-        df = fdr.DataReader(code, start, asof)[["Close", "Volume"]]
-        p.parent.mkdir(parents=True, exist_ok=True)
-        df.to_csv(p)
-    return df[df.index <= asof]
+        df, src, out = fdr.DataReader(code, start, asof)[["Close", "Volume"]], "FDR", p
+    except Exception:  # noqa: BLE001
+        df, src, out = _kiwoom_bars(code, asof), "키움", pk
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out)
+    return df[df.index <= asof], src
 
 
 async def etf_info(codes: list[str]) -> dict[str, dict]:
@@ -142,7 +160,7 @@ def run(asof: str) -> dict:
     for _, x in pre.iterrows():
         c = str(x["Symbol"])
         try:
-            b = bars(c, asof)
+            b, src = bars(c, asof)
         except Exception as e:  # noqa: BLE001 — 한 종목 실패가 전체를 멈추지 않게(목록에 남긴다)
             fail.append(f"{c} {type(e).__name__}")
             continue
@@ -152,7 +170,8 @@ def run(asof: str) -> dict:
         tail = b.tail(LIQ_DAYS)
         value = float((tail["Close"] * tail["Volume"]).mean() / 1e8)
         rows[c] = {"code": c, "name": str(x["Name"]), "cat": int(x["Category"]), "kind": kind(str(x["Name"])),
-                   "value_eok": round(value, 1), "marcap_eok": float(x["MarCap"]), "days": len(b)}
+                   "value_eok": round(value, 1), "marcap_eok": float(x["MarCap"]), "days": len(b),
+                   "src": src}
         rets[c] = b["Close"].pct_change().tail(CORR_DAYS)
     counts = {f"{t:g}억": sum(1 for r in rows.values() if r["value_eok"] >= t) for t in (*REPORT_VALUE_EOK, MIN_VALUE_EOK)}
     keep = sorted((c for c, r in rows.items() if r["value_eok"] >= MIN_VALUE_EOK), key=lambda c: -rows[c]["value_eok"])

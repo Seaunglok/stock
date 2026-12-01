@@ -11,7 +11,8 @@
 - **실전(실계좌·실주문)**: 방어형 ETF 자동매매(I3) 하나 — KODEX200 ↔ KODEX 머니마켓액티브(488770).
 - **그림자 기록(주문 없음)**: I3 도전자 리그 26 멤버(11-19 「가치저변동」 등록일 11-20 · 11-20 X10a 등록일 11-23, 정원 30 ·
   **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 16 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌).
-- **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 8종목
+- **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 **31종목**(12-01 운용자 "추천대로" —
+  단타 대상 ETF 25묶음 대표 23 추가 `collect_i3_minutes.SCAN_CODES`, 못 받거나 봉 0개면 텔레그램 「⚠️ [분봉]」)
   (종목별 외인 ka10008 은 11-18 중단 · **12-01 운용자: 다시 켜지 않음**).
 - **종료한 트랙**: 종가매매(코드 `archive/`) · 대형주 추세추종(10-22 종료, 데몬 `archive/`, 보유 SK이노베이션 1주는 감시 없이 계좌에 남김 —
   운용자 결정). 설명·검증 기록은 [docs/2026-11-12-claude-md-snapshot.md](docs/2026-11-12-claude-md-snapshot.md)(정리 전 이 파일 원문)·
@@ -134,6 +135,10 @@
   "논문이나 투자 대가들의 책들에서 나오는 조건")** · 조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺌(운용자 "H1은 빼줘", 장부 셈은 남김).
   모두 **앞으로만** 기록.
   FEAR-K2 는 11-06 정지선 도달. 2주 점검(11-11) 규칙 변경 없음 → **판정 2027-01-25**(ORB-B1·B2·FEAR-V·K) · 01-26(HH1) · 02-05(B3·FEAR-P).
+- **단타 대상 ETF 거르기 `lab_etf_universe.py`(12-01)**: 상장 1,191 → 25묶음([docs/2026-12-01-etf-universe.md](docs/2026-12-01-etf-universe.md)),
+  분봉은 25 대표 다 모으고 조건식(스캐너, 선언 전)은 국내 14묶음부터. **세금**: 국내 주식형 1배 밖 ETF(인버스·레버리지·해외·금)는
+  min(매매차익, 과표기준가 상승분) × 15.4% — 과표기준가는 하루 하나라 **같은 날 사고팔면 0**. 하루 넘게 드는 FLOW-S1·LLM-N1·FEAR
+  레버리지판·HH1 만 해당, 리그 비용엔 없음 → 실계좌 재검토 때 반영.
 - 측정 끝난 세대(전부 탈락): A 양방향 `lab_aggr`(인버스 손실) · C 하락 예측 판정대 `lab_downside`(추세 밖 7개 — 가장 큰 상승일이 하락 신호
   켜진 날에 온다) · A2 레버리지 × 낙폭 예산 `lab_aggr_gen2`(연수익 ≈ MDD × 0.5~0.65 한 줄 — 레버리지는 자리만 옮김) · A3 한미 반반 ×
   한국 2배 `lab_aggr_gen3`(HH1 만 운용자 예외로 리그에).
@@ -227,7 +232,7 @@
 ## 10. 개발 환경
 
 - Python 3.12+ · `uv` · 실행 `D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe`.
-- 테스트 `python -m pytest tests/ -q`(약 890개, 1분 남짓 — 실데이터 캐시가 없으면 일부 건너뜀).
+- 테스트 `python -m pytest tests/ -q`(약 900개, 1분 남짓 — 실데이터 캐시가 없으면 일부 건너뜀).
 - `.env`: `KIWOOM_APP_KEY`·`KIWOOM_APP_SECRET`·`KIWOOM_ACCOUNT_NO`(필수) · `KIWOOM_PRODUCTION_MODE`(실거래 키 + true 만, 모의 키면 false) ·
   `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID`(+ `TELEGRAM_CRITICAL_CHAT_ID`) · `I3_DRY_RUN`·`I3_HALT` · `HEARTBEAT_TRADE_URL`·`HEARTBEAT_DECIDE_URL` · `NAVER_CLIENT_ID/SECRET` · `DART_API_KEY` ·
   `TREND_WATCHDOG_DAEMON=off`.

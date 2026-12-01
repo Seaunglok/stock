@@ -76,6 +76,7 @@ def test_failed_code_is_alerted_and_others_saved(monkeypatch, tmp_path):
         return _rows(), KR.Result({}, "ok", "정상")
     monkeypatch.setattr(KR, "minute_rows", rows)
     monkeypatch.setattr(M, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(M, "THEME_DIR", tmp_path / "theme")        # 실제 data/theme 의 그날 스냅샷이 끼어들지 않게
     sent = []
 
     async def notify(msg, critical=False):
@@ -100,6 +101,7 @@ def test_empty_ok_and_missing_today_are_alerted(monkeypatch, tmp_path):
         return _rows(), KR.Result({}, "ok", "정상")
     monkeypatch.setattr(KR, "minute_rows", rows)
     monkeypatch.setattr(M, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(M, "THEME_DIR", tmp_path / "theme")
     sent = []
 
     async def notify(msg, critical=False):
@@ -120,6 +122,7 @@ def test_no_alert_when_all_ok_and_alert_failure_keeps_report(monkeypatch, tmp_pa
         return _rows(), KR.Result({}, "ok", "정상")
     monkeypatch.setattr(KR, "minute_rows", ok)
     monkeypatch.setattr(M, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(M, "THEME_DIR", tmp_path / "theme")
     sent = []
 
     async def notify(msg, critical=False):
@@ -135,3 +138,31 @@ def test_no_alert_when_all_ok_and_alert_failure_keeps_report(monkeypatch, tmp_pa
     monkeypatch.setattr(KR, "minute_rows", bad)
     rep = asyncio.run(M.run(datetime(2026, 12, 1, 15, 52), notify=broken))
     assert set(rep) == set(M.CODES) and all(v["error"] for v in rep.values())
+
+
+def test_theme_leader_and_peer_are_collected_that_day(monkeypatch, tmp_path):
+    """10시 스냅샷(writer)이 고른 대장·대형주를 그날 수집(reader)이 더 받는다 — 못 받으면 같은 알림에 든다. 깨진 파일은 빈 목록."""
+    import asyncio
+    from datetime import datetime
+    theme = tmp_path / "theme"
+    theme.mkdir()
+    (theme / "2026-12-01.json").write_text(json.dumps({"status": "ok", "pick": {"leader": "100010", "peer": "100040"}}),
+                                           encoding="utf-8")
+
+    async def rows(code):
+        if code == "100040":
+            return [], KR.Result({}, "fail", "rc=1 조회 오류")
+        return _rows(), KR.Result({}, "ok", "정상")
+    monkeypatch.setattr(KR, "minute_rows", rows)
+    monkeypatch.setattr(M, "OUT_DIR", tmp_path / "minute")
+    monkeypatch.setattr(M, "THEME_DIR", theme)
+    sent = []
+
+    async def notify(msg, critical=False):
+        sent.append(msg)
+    rep = asyncio.run(M.run(datetime(2026, 12, 1, 15, 52), notify=notify))
+    assert set(rep) == set(M.CODES) | {"100010", "100040"} and rep["100010"]["days"]["2026-12-01"] == 1
+    assert (tmp_path / "minute" / "100010" / "2026-12-01.json").exists()
+    assert len(sent) == 1 and "33종목 중 못 받음 1 — 100040" in sent[0]
+    (theme / "2026-12-02.json").write_text("{깨짐", encoding="utf-8")
+    assert M.theme_codes("2026-12-02") == [] and M.theme_codes("2026-12-03") == []

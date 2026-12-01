@@ -17,6 +17,9 @@ I3 리그(i3_shadow)와 따로 둔다 — I3 리그는 입장 조건(E1~E3)·정
         조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺐다(운용자 "H1은 빼줘").
         SCAN-S1 · SCAN-S2 (단타 대상 ETF 스캐너 — 비과세 국내 14 ETF 중 그날 첫 5분 상대 거래량 1위의 5분 고가 돌파, 손절만 다름:
         S1 ATR 10%(논문 그대로) · S2 범위 저가, lab_scan_fwd, 12-01 선언 — 운용자 "만들어줘") — 14 종목 분봉이 모인 날부터 앞으로만.
+        THEME-S · THEME-N (주도 테마 대장주 10시 매수 — 대왕개미 홍인기 영상 규칙: 거래대금 상위 +4% 종목이 한 테마로 몰린 날 그
+        테마 거래대금 1위를 10시에 사고 장 마감 청산, S 는 9시 50분 기관·프로그램 수급 확인 · N 은 수급 안 봄(대조),
+        lab_theme_fwd + 10시 스냅샷 theme_snapshot, 12-01 선언 — 운용자 "단타공식 만들어줘") — 12-02 부터 앞으로만.
   조건  모두 50만원 출발. 판정은 각 lab 의 선언(ORB: 60영업일 누적>0·MDD≤30% / FEAR: lab_fear.verdict /
         HH1: ORB 와 같은 60영업일·누적>0·MDD≤30% — 입장 조건 P2·P3·P5 미달을 알고 넣었으니 앞으로의 기록만이 근거).
 
@@ -48,6 +51,7 @@ import lab_flow_fwd as FW  # noqa: E402  — 외국인 극단 순매도 뒤 인�
 import lab_llm_fwd as LW  # noqa: E402  — Claude 뉴스 판단 5일 양방향(LLM-N1, 11-25 선언, 11-26 판단부터 앞으로만)
 import lab_orb as B  # noqa: E402
 import lab_scan_fwd as SC  # noqa: E402  — 단타 대상 ETF 스캐너(SCAN-S1·S2, 12-01 선언, 14 종목 분봉이 모인 날부터 앞으로만)
+import lab_theme_fwd as TH  # noqa: E402  — 주도 테마 대장주 10시 매매(THEME-S·N, 12-01 선언, 12-02 부터 앞으로만)
 import league_stats as S  # noqa: E402  — ㉔ S2: 판정은 각 lab 선언 그대로, '실계좌 재검토 자격'에만 통계 조건(2027-01~)
 import strategy_lab as L  # noqa: E402
 
@@ -66,7 +70,7 @@ EXCEPTIONS = {   # 입장 조건 밖으로 들어온 멤버 — 운용자 결정
            "P4(롤링 3년 > 0) 첫 통과라 앞으로의 기록으로 본다. 1998~ 장기 MDD 26.4%·3년 최악 −24.6% 를 알고 넣음",
 }
 MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME) + tuple(n for n, _ in CW.VARIANTS)
-           + tuple(n for n, _ in SC.VARIANTS))
+           + tuple(n for n, _ in SC.VARIANTS) + tuple(n for n, _ in TH.VARIANTS))
 # Notion 표시 이름(「풀네임(줄임말)」) — 멤버를 늘리면 여기 함께(테스트가 빠짐을 잡는다) + Notion 공격형 리그 멤버DB 1행.
 # 11-12 리팩터링: 전엔 i3_notion_sync.AGGR_DISPLAY 에 따로 있었다(지금은 그 이름이 이것을 가리킨다).
 DISPLAY = {
@@ -88,6 +92,8 @@ DISPLAY = {
     CW.NAME_H5: "마감 헤지 수요 20일선 + 추세일(CLOSE-H5)",
     SC.NAME_S1: "단타 대상 ETF 스캐너 상대 거래량 1위 돌파·ATR 손절(SCAN-S1)",
     SC.NAME_S2: "단타 대상 ETF 스캐너 상대 거래량 1위 돌파·범위 저가 손절(SCAN-S2)",
+    TH.NAME_S: "주도 테마 대장주 10시 매수·9시 50분 수급 확인(THEME-S)",
+    TH.NAME_N: "주도 테마 대장주 10시 매수·수급 확인 없음(THEME-N)",
 }
 
 
@@ -249,7 +255,30 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
                                    "verdict": SC.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
         except Exception as e:      # noqa: BLE001
             out[name] = {"error": f"{type(e).__name__}: {e}"}
+    for name, with_flow in TH.VARIANTS:  # S = 9시 50분 기관·프로그램 수급 확인(영상 그대로) · N = 수급 안 봄(대조)
+        try:
+            r = TH.run(px, upto, with_flow, equity=equity)
+            today = None
+            if r["last"] and r["last"][0] == upto:
+                x = r["last"][1]
+                today = (f"{x['name']}({x['code']}) 테마 {x['group']}종목 · {x['flow'] + ' · ' if x.get('flow') else ''}"
+                         f"{x['how']} {x['ret'] * 100:+.2f}%" if "entry" in x else x.get("why", "쉼"))
+            out[name] = with_stat({**_record(r["curve"], equity), "days": r["days"], "trades": len(r["trades"]),
+                                   "missing": r["missing"], "today": today,
+                                   "verdict": TH.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
+        except Exception as e:      # noqa: BLE001
+            out[name] = {"error": f"{type(e).__name__}: {e}"}
     return out
+
+
+def theme_alert(models: dict, upto: str) -> str | None:
+    """THEME 의 그날 10시 스냅샷 파일이 아예 없으면(예약작업이 안 돌았다 — PC 가 늦게 켜짐 등) 한 줄. 스냅샷이 실패·늦음이면
+    theme_snapshot 이 그 시각에 이미 알렸다."""
+    why = (models.get(TH.NAME_S) or {}).get("today")
+    if why == "10시 스냅샷 없음":
+        return (f"⚠️ [공격형 리그] {upto} 테마 10시 스냅샷 파일 없음 — THEME-S·N 오늘 기록은 '모름'"
+                f"(예약작업 ThemeSnapshot · 10시에 PC 켜짐 확인, 장중 값이라 다시 못 받는다)")
+    return None
 
 
 def stop_alerts(models: dict, stopped: dict, upto: str) -> tuple[dict, list[str]]:
@@ -374,6 +403,9 @@ async def main_async(now: datetime) -> int:
     await notify(summary_line(rec))
     for text in msgs:
         await notify(text, critical=True)
+    t_msg = theme_alert(models, upto)
+    if t_msg:
+        await notify(t_msg)
     return 0
 
 

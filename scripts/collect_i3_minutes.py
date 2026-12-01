@@ -12,6 +12,8 @@
   (거래 적은 ETF 는 하루 350~380봉).
 - **못 받은 종목이 있으면 텔레그램 한 줄**(12-01) — 읽는 곳 없는 종목은 조용히 빠지면 아무도 모른다(외인 수집 중단 사고와
   같은 꼴). 하루 실패는 다음 날 수집이 메운다(~900봉 안에 전날이 통째로 있다).
+- **12-01 밤 그날의 테마 대장·대형주**(`theme_codes` — 10시 `theme_snapshot` 이 고른 것, 많아야 2종목)를 그날만 더 받는다
+  (주도 테마 대장주 THEME-S·N 판단에 쓴다). 고정 목록 `CODES` 는 그대로.
 """
 from __future__ import annotations
 
@@ -61,6 +63,20 @@ SCAN_CODES = (
 )
 CODES = CORE_CODES + SCAN_CODES
 OUT_DIR = _ROOT / "data" / "minute"
+# 12-01 주도 테마 대장주(THEME-S·N, lab_theme_fwd): 그날 10시 스냅샷이 고른 대장·테마 대형주는 날마다 바뀐다 → 그날만 더 받는다.
+# 무거운 import 를 피하려고 파일만 읽는다(경로는 lab_theme_fwd.THEME_DIR 과 같아야 한다 — 시험이 맞춰 본다).
+THEME_DIR = _ROOT / "data" / "theme"
+
+
+def theme_codes(today: str, theme_dir: Path | None = None) -> list[str]:
+    """그날 스냅샷 pick 의 대장·대형주 — 파일이 없거나 깨졌으면 빈 목록(그날 THEME 기록이 '모름'으로 드러난다)."""
+    p = (theme_dir or THEME_DIR) / f"{today}.json"
+    try:
+        pick = (json.loads(p.read_text(encoding="utf-8")).get("pick") or {}) if p.exists() else {}
+    except (OSError, ValueError) as e:
+        print(f"테마 스냅샷 읽기 실패 {p.name}: {type(e).__name__}: {e}")
+        return []
+    return [c for c in (pick.get("leader"), pick.get("peer")) if c and c not in CODES]
 SESSION_END = dtime(15, 31)
 MIN_FULL_BARS = 300                         # 정규장 1분봉은 약 381개 — 이보다 크게 적으면 경고(휴장·반일장 제외)
 
@@ -106,7 +122,7 @@ async def collect(now: datetime) -> dict:
     import kiwoom_read as KR          # 키움 직접(11-12 리팩터링 — 전엔 market 서버 객체를 프로세스 안에서 만들어 썼다)
     today = now.strftime("%Y-%m-%d")
     report = {}
-    for code in CODES:
+    for code in CODES + tuple(dict.fromkeys(theme_codes(today))):
         rows, r = await KR.minute_rows(code)
         if not r.ok:
             report[code] = {"days": {}, "short_days": [], "error": r.why()}

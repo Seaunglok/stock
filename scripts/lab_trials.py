@@ -70,6 +70,8 @@ TRIALS: list[tuple[str, str, int, str]] = [
      "scripts/lab_close_fwd.py#H3"),
     ("2026-12-01", "단타 대상 ETF 스캐너 SCAN-S1(상대 거래량 1위 5분 고가 돌파 · ATR 10% 손절, 논문 그대로)·S2(범위 저가 손절)"
                    "(공격형 리그 앞으로만, 아이디어 장부 19번)", 2, "scripts/lab_scan_fwd.py"),
+    ("2026-12-01", "주도 테마 대장주 10시 매매 THEME-S(대왕개미 홍인기 영상 — 9시 50분 기관·프로그램 수급 확인)·N(수급 확인 없음)"
+                   "(공격형 리그 앞으로만, 아이디어 장부 20번)", 2, "scripts/lab_theme_fwd.py"),
 ]
 
 

@@ -10,7 +10,8 @@
 
 - **실전(실계좌·실주문)**: 방어형 ETF 자동매매(I3) 하나 — KODEX200 ↔ KODEX 머니마켓액티브(488770).
 - **그림자 기록(주문 없음)**: I3 도전자 리그 26 멤버(11-19 「가치저변동」 등록일 11-20 · 11-20 X10a 등록일 11-23, 정원 30 ·
-  **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 18 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌 · **12-01 SCAN-S1·S2 단타 대상 ETF 스캐너**).
+  **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 20 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌 · **12-01 SCAN-S1·S2 단타 대상 ETF 스캐너** ·
+  **12-01 밤 THEME-S·N 주도 테마 대장주 10시 매매 — 첫 개별주 멤버**).
 - **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 **31종목**(12-01 운용자 "추천대로" —
   단타 대상 ETF 25묶음 대표 23 추가 `collect_i3_minutes.SCAN_CODES`, 못 받거나 봉 0개면 텔레그램 「⚠️ [분봉]」)
   (종목별 외인 ka10008 은 11-18 중단 · **12-01 운용자: 다시 켜지 않음**).
@@ -28,6 +29,7 @@
 | 매일 08:40~ 5분마다 | `KiwoomTrendWatchdog` → `trend_watchdog.cmd` | MCP 서버 기동·감시(이름만 trend — `TREND_WATCHDOG_DAEMON=off` 라 데몬은 안 띄운다) |
 | 평일 08:50 | `I3Trade` → `i3_live.py --phase trade` | 전날 판단대로 매매(대기 판단 없으면 건너뜀) |
 | 매일 09:00 | `ClaudeCliDaily` → `cmd /k claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. 다시 만들기 `scripts/register_claude_daily.ps1` |
+| 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
 | 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) |
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
 
@@ -135,7 +137,13 @@
   "논문이나 투자 대가들의 책들에서 나오는 조건")** · 조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺌(운용자 "H1은 빼줘", 장부 셈은 남김).
   **SCAN-S1·S2(단타 대상 ETF 스캐너 — 비과세 국내 14 ETF 중 그날 첫 5분 상대 거래량(÷ 직전 14일) ≥ 1 · 오른 범위인 1위 하나를 5분 고가
   돌파에 사고 장 마감 청산, 손절 S1 ATR 10%(Zarattini·Barbon·Aziz 2024 원문 그대로) · S2 범위 저가, `lab_scan_fwd`, 12-01 운용자 "만들어줘" —
-  14 종목 분봉이 모인 날(12월 셋째 주)부터, 판정 = 기록 60 + 완료 거래 20. 약점: 왕복 비용이 S1 손절폭과 비슷)**.
+  14 종목 분봉이 모인 날(12월 셋째 주)부터, 판정 = 기록 60 + 완료 거래 20. 약점: 왕복 비용이 S1 손절폭과 비슷)** ·
+  **THEME-S·N(주도 테마 대장주 10시 매매 — 운용자 12-01 밤 "이거 보고 단타공식 만들어줘", 대왕개미 홍인기 영상 자막 원문으로 옮김:
+  10시 거래대금 상위 100 중 +4% 보통주가 한 테마로 몰린 날(3종목·1/3 이상) 그 테마 거래대금 1위를 상승분 절반 유지·테마 대형주 동행일 때
+  다음 분 시가에 사고 장 마감 청산, 손절 = 절반 선. S 는 9시 50분 기관 잠정·프로그램 확인 · N 은 수급 안 봄(대조). `lab_theme_fwd` +
+  10시 예약작업 `theme_snapshot`, 12-02 부터. '같은 테마' = 상위 보통주 중앙값 뺀 60일 상관 ≥ 0.3(키움 테마 분류는 주도주가 빠져 못 씀).
+  **첫 개별주 멤버 — 거래세 0.20%(2026 코스피 0.05%+농특세 0.15% · 코스닥 0.20%) 포함 왕복 약 43bp** —
+  [docs/2026-12-01-theme-leader.md](docs/2026-12-01-theme-leader.md))**.
   모두 **앞으로만** 기록.
   FEAR-K2 는 11-06 정지선 도달. 2주 점검(11-11) 규칙 변경 없음 → **판정 2027-01-25**(ORB-B1·B2·FEAR-V·K) · 01-26(HH1) · 02-05(B3·FEAR-P).
 - **단타 대상 ETF 거르기 `lab_etf_universe.py`(12-01)**: 상장 1,191 → 25묶음([docs/2026-12-01-etf-universe.md](docs/2026-12-01-etf-universe.md)),
@@ -218,10 +226,11 @@
   `trend_lock.py` · `trend_watchdog.py`. trend_* 는 종료한 트랙 이름을 단 공용 기반이고, 구현은 옮기지 않았다(.env 로드 순서·
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
-- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `collect_i3_minutes.py` · `i3_notion_sync.py` + `i3_notion_task.md` ·
+- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `collect_i3_minutes.py` ·
+  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·
-  `trend_watchdog.cmd`.
+  `trend_watchdog.cmd` · `theme_snapshot.cmd`.
 - **데이터**: `data/i3/`(state·events·fills·shadow) · `data/bar_archive/`(일봉 보관 — 지우지 않는다, `.bak` 있음) · `data/llm_news/` · `data/aggr/` ·
   `data/market_journal/` · `data/market_flows/` · `data/minute/` · `data/kiwoom_net/` ·
   `docs_cache/lab/`(연구 캐시 — 커밋하지 않는다).

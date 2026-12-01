@@ -33,7 +33,9 @@ RETRIES = 2
 RETRY_GAP_S = 1.0
 DAILY_LIMIT = 150
 API = {"daily": "ka10081", "sector_daily": "ka20006", "basic": "ka10001", "orderable": "kt00010",
-       "minute": "ka10080"}
+       "minute": "ka10080",
+       # 12-01 주도 테마 대장주 10시 스냅샷(theme_snapshot) — 조회만
+       "top_value": "ka10032", "stock_list": "ka10099", "inst_intraday": "ka10063", "program_by_time": "ka90008"}
 _last = {"t": 0.0}
 
 
@@ -180,3 +182,38 @@ async def minute_rows(code: str) -> tuple[list[dict], Result]:
     """1분봉(키움은 최근 ~900봉) — collect_i3_minutes 가 쓰던 요청 그대로."""
     r = await call(API["minute"], {"stk_cd": code, "tic_scope": "1", "upd_stkpc_tp": "1"})
     return ((r.data.get("stk_min_pole_chart_qry") or []) if r.ok else []), r
+
+
+# ── 12-01 주도 테마 대장주 10시 스냅샷(theme_snapshot) — 응답 모양은 12-01 밤 실조회로 확인 ─────────────────────
+def _rows(r: Result, key: str) -> list[dict]:
+    """정상 응답인데 목록 키가 없으면 실패로 바꾼다(빈 목록을 '없음'으로 믿지 않게)."""
+    if r.ok and not isinstance(r.data.get(key), list):
+        r.status, r.detail = "fail", f"응답에 {key} 없음"
+    return (r.data.get(key) or []) if r.ok else []
+
+
+async def top_value_rows() -> tuple[list[dict], Result]:
+    """거래대금 상위 100(코스피+코스닥, KRX, ETF 포함 — 영웅문 0186 화면). trde_prica 단위 백만원."""
+    r = await call(API["top_value"], {"mrkt_tp": "000", "mang_stk_incls": "0", "stex_tp": "1"})
+    return _rows(r, "trde_prica_upper"), r
+
+
+async def stock_list(market: str) -> tuple[list[dict], Result]:
+    """종목 목록 — market '0' 코스피(ETF·ETN·리츠 섞임, marketName 으로 가른다) · '10' 코스닥. listCount × lastPrice ≈ 시가총액."""
+    r = await call(API["stock_list"], {"mrkt_tp": market})
+    return _rows(r, "list"), r
+
+
+async def inst_intraday_rows() -> tuple[list[dict], Result]:
+    """장중 기관계 잠정 순매수(영웅문 1051 — 평소 09:50·11:00·13:10·14:20 집계). invsr '7' = 기관계(12-01 ka10065
+    orgn_tp 9999 와 6종목 수량이 똑같음을 확인). netprps_amt 단위 백만원."""
+    r = await call(API["inst_intraday"], {"mrkt_tp": "000", "amt_qty_tp": "1", "invsr": "7", "frgn_all": "0",
+                                          "smtm_netprps_tp": "0", "stex_tp": "1"})
+    return _rows(r, "opmr_invsr_trde"), r
+
+
+async def program_rows(code: str, day: str) -> tuple[list[dict], Result]:
+    """종목 시간별 프로그램 매매(영웅문 0778) — 최근 것부터 200행만(이어받기 없음 → 장중 그 시각에 불러야 한다).
+    tm = HHMMSS, prm_netprps_amt = 그때까지 누적 순매수(백만원)."""
+    r = await call(API["program_by_time"], {"amt_qty_tp": "1", "stk_cd": code, "date": day.replace("-", "")})
+    return _rows(r, "stk_tm_prm_trde_trnsn"), r

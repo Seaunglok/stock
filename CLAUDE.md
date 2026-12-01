@@ -11,7 +11,8 @@
 - **실전(실계좌·실주문)**: 방어형 ETF 자동매매(I3) 하나 — KODEX200 ↔ KODEX 머니마켓액티브(488770).
 - **그림자 기록(주문 없음)**: I3 도전자 리그 26 멤버(11-19 「가치저변동」 등록일 11-20 · 11-20 X10a 등록일 11-23, 정원 30 ·
   **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 16 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌).
-- **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 8종목 · 종목별 외인(ka10008).
+- **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 8종목
+  (종목별 외인 ka10008 은 11-18 중단 · **12-01 운용자: 다시 켜지 않음**).
 - **종료한 트랙**: 종가매매(코드 `archive/`) · 대형주 추세추종(10-22 종료, 데몬 `archive/`, 보유 SK이노베이션 1주는 감시 없이 계좌에 남김 —
   운용자 결정). 설명·검증 기록은 [docs/2026-11-12-claude-md-snapshot.md](docs/2026-11-12-claude-md-snapshot.md)(정리 전 이 파일 원문)·
   [docs/README.md](docs/README.md). **옛 성적 인용 금지** — 08-27 이전 기대값은 전부 무효(로더 `--start` 무시·생존편향·in-sample),
@@ -30,7 +31,8 @@
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
 
 비활성: `TrendPaperDaily` · `TrendJournalNotion` · **`TrendForeignFlowDaily`(11-18 — 종목별 외인 ka10008, 종료한 추세추종 검증용.
-순매수는 ka10059 로 2015~ 다시 받을 수 있다 · ka10008 보유 변화는 2027-01 초 안에 다시 켜면 빈 날 없음)**.
+12-01 운용자 "의미가 있는게 있나? 없으면 닫아줘" → 쓰는 곳 없음 확인, 다시 켜지 않는다 — ka10008 보유 변화는 2027-01 뒤 빈 날이
+생기는 것을 받아들임. 종목별 순매수가 필요하면 ka10059 로 2015~ 받는다. 시장 전체 외국인 수급(`market_flows`·FLOW-S1)과는 별개)**.
 작업이 사라지면: 연결 점검은 `scripts/register_kiwoom_net_check.ps1`.
 **장 시간이 바뀌는 날**(수능 10:00~16:30 · 새해 첫 거래일 10:00 개장): **11-23 코드화(⑲, `market_session.py`)** — `scripts/market_calendar.json`
 항목에 `"open"`·`"close"` 를 적으면 예약 실행(08:50 · 15:50)이 그날 개장 10분 전·마감 5분 뒤까지 기다린다(예약작업은 손대지 않는다).
@@ -52,7 +54,10 @@
   체결가·슬리피지 `data/i3/fills.jsonl`(`i3_fills`). **비용 보정 사전 선언 `lab_cost_calib.py`(11-30)** — 실제 수수료 **0.030%(3.0bp,
   가정 1.5 의 두 배 — 장부 `i3_flows`·`i3_notion_sync` 고침)** · 마찰(체결 5건 전엔 1틱) · KODEX200 매수 시각 차이(분봉, 판정 전 **10bp** — 운용자)
   · **2027-01 점검부터 적용일 뒤 매매에만**(지난 기록·판정 재계산 없음). 매도 `slippage_bp` 는 전날 종가 기준이라 비용으로 쓰지 않는다 —
-  [docs/2026-11-30-cost-calibration.md](docs/2026-11-30-cost-calibration.md).
+  [docs/2026-11-30-cost-calibration.md](docs/2026-11-30-cost-calibration.md). **적용 코드 = 날짜별 비용표 `cost_table.py`(12-01 미리)**:
+  1월부터 그 달 첫 I3 리그 실행이 `data/i3/cost_table.json` 에 한 줄(텔레그램 「💸 비용표」) → `strategy_lab.side_cost(…, day)` 와 두 리그의
+  모든 비용 경로가 체결일로 찾는다(점검일 **뒤** 매매만, 069500·488770 값은 I3 방식만, 그 밖 '기타'). 표가 깨지면 두 리그 그날 기록 안 함 + critical.
+  시험은 `tests/conftest.py` 가 실제 표에서 떼어 놓는다.
 - **키움 조회는 `scripts/kiwoom_read.py` 한 곳**(11-12): 최근 일봉·KOSPI 업종 일봉·현재가·주문가능금액·1분봉 = 키움 REST 직접,
   `Result(status ok|ip|fail, detail)` — 원인을 버리지 않는다(`KiwoomMarket/KiwoomBroker.errors` → 판단 중단·매수 건너뜀 알림에 「키움: …」).
   **주문·계좌 평가만 MCP**(8030 trading · 8034 portfolio — 검증된 길). 새 조회는 `kiwoom_read` 에 넣고 MCP `_kiwoom_call` 은 새로 쓰지 않는다.
@@ -204,9 +209,9 @@
   `_broker_holdings_checked` 는 실패를 None 으로) · `trend_config.py`(.env 로드·MCP URL·계좌 — 구현) · `trend_runtime.py`(`notify` 구현) ·
   `trend_lock.py` · `trend_watchdog.py`. trend_* 는 종료한 트랙 이름을 단 공용 기반이고, 구현은 옮기지 않았다(.env 로드 순서·
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
-- **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
+- **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
 - **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `collect_i3_minutes.py` · `i3_notion_sync.py` + `i3_notion_task.md` ·
-  `kiwoom_net_check.py` · (중단 11-18: `collect_foreign_flow.py` + `foreign_flow.cmd`).
+  `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·
   `trend_watchdog.cmd`.
 - **데이터**: `data/i3/`(state·events·fills·shadow) · `data/bar_archive/`(일봉 보관 — 지우지 않는다, `.bak` 있음) · `data/llm_news/` · `data/aggr/` ·
@@ -222,7 +227,7 @@
 ## 10. 개발 환경
 
 - Python 3.12+ · `uv` · 실행 `D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe`.
-- 테스트 `python -m pytest tests/ -q`(약 910개, 1분 남짓 — 실데이터 캐시가 없으면 일부 건너뜀).
+- 테스트 `python -m pytest tests/ -q`(약 890개, 1분 남짓 — 실데이터 캐시가 없으면 일부 건너뜀).
 - `.env`: `KIWOOM_APP_KEY`·`KIWOOM_APP_SECRET`·`KIWOOM_ACCOUNT_NO`(필수) · `KIWOOM_PRODUCTION_MODE`(실거래 키 + true 만, 모의 키면 false) ·
   `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID`(+ `TELEGRAM_CRITICAL_CHAT_ID`) · `I3_DRY_RUN`·`I3_HALT` · `HEARTBEAT_TRADE_URL`·`HEARTBEAT_DECIDE_URL` · `NAVER_CLIENT_ID/SECRET` · `DART_API_KEY` ·
   `TREND_WATCHDOG_DAEMON=off`.

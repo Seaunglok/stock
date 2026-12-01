@@ -148,9 +148,10 @@ def _pack(res: L.SimResult, t, start: str, equity: float) -> dict:
             "trade_days": sorted(t.desired["trade_days"]), "nav_hist": dict(pts), "w": t.desired["w"] or 0.0}
 
 
-def std_run(build: Callable[[dict, list[str]], tuple]):
+def std_run(build: Callable[[dict, list[str]], tuple], i3_style: bool = True):
     """build(data, dates) → (자산 코드들, target, needs_nav[, 체결 방식]) 인 연구 함수를 리그 실행기로.
-    체결 방식 'SAME_CLOSE' 면 신호 낸 날 종가 체결(RSI2 처럼 원전이 종가 매매인 것)."""
+    체결 방식 'SAME_CLOSE' 면 신호 낸 날 종가 체결(RSI2 처럼 원전이 종가 매매인 것).
+    비용(12-01 날짜별 비용표): 다음 날 시가 체결이면 I3 방식 값, 종가 체결이거나 i3_style=False(공격형 리그 HH1)면 '기타'."""
     def run(data: dict, start: str, equity: float, upto: str) -> dict:
         import lab_exec_timing as T
         dates = _calendar(data, upto)
@@ -158,7 +159,7 @@ def std_run(build: Callable[[dict, list[str]], tuple]):
         fill = rest[0] if rest else None
         t = shadow_target(inner, start, equity, needs_nav)
         assets = {c: L.Asset(c, T.fill_bars(data[c], fill) if fill else data[c]) for c in codes}
-        res = L.simulate(assets, dates, t, equity, pass_nav=True)
+        res = L.simulate(assets, dates, t, equity, pass_nav=True, i3_style=i3_style and not fill)
         return _pack(res, t, start, equity)
     return run
 
@@ -232,6 +233,14 @@ def _run_half_half(data: dict, start: str, equity: float, upto: str) -> dict:
             "nav_hist": dict(curve), "w": (kr["w"] + us["w"]) / 2}
 
 
+def trend_cost_fn(d: str) -> tuple[float, float] | None:
+    """추세추종(주식) 체결가 계수 (매수 × , 매도 ×) — 비용표 적용일 뒤만('기타' + 매도세). 그 전엔 None = 옛 Costs 그대로(12-01)."""
+    import cost_table as CT
+    if not CT.active(d):
+        return None
+    return 1 + CT.side_rate(d, None, False, True), 1 - CT.side_rate(d, None, True, True)
+
+
 def _run_trend(data: dict, start: str, equity: float, upto: str) -> dict:
     """종료한 대형주 추세추종 — 라이브 설정 그대로(trend_paper 와 같은 엔진), 같은 자산으로 실전 시작일 출발."""
     os.environ.setdefault("TREND_BT_EQUITY", str(int(equity)))
@@ -250,7 +259,7 @@ def _run_trend(data: dict, start: str, equity: float, upto: str) -> dict:
                      P.Sizing(mode="notional", position_pct=k["position_pct"]), k["max_pos"], 0,
                      "partial" in k["exits"], P.sector_map(), hard_stop_pct=k["hard_stop"],
                      rank_mode=k["rank_mode"], regime_ma=k["regime_ma"], breadth_min=k["breadth_min"],
-                     exits=k["exits"], sim_from=start, sim_to=dates[-1])
+                     exits=k["exits"], sim_from=start, sim_to=dates[-1], cost_fn=trend_cost_fn)
     scale = equity / P.START_EQUITY                   # 다른 예탁으로 이미 로드됐으면 비율로 맞춘다
     curve = [(d, round(v * scale)) for d, v in zip(win, res.equity_curve)]
     return {"curve": curve, "w_hist": {}, "trade_days": [], "nav_hist": dict(curve), "w": None}
@@ -454,7 +463,8 @@ def _run_m11a(data: dict, start: str, equity: float, upto: str) -> dict:
         def build(d, dates, asset=asset, reg=reg):
             return (asset, K.CASH), G11.sleeve_target(d[asset], d[reg], asset, K.CASH), True
         sleeves.append(std_run(build)(data, start, eq, upto))
-    comb = G11.combine_n([([d for d, _ in s["curve"]], [v for _, v in s["curve"]]) for s in sleeves])
+    comb = G11.combine_n([([d for d, _ in s["curve"]], [v for _, v in s["curve"]]) for s in sleeves],
+                         cost_fn=lambda d: L.side_cost(False, False, d))    # 재조정 = '기타'(12-01 비용표)
     curve = list(zip(comb.dates, comb.curve))
     w_hist = {}
     for d in comb.dates:                                       # 위험 비중 = 몫 자산으로 가중한 몫 비중
@@ -790,6 +800,32 @@ def summary_line(rec: dict) -> str:
             f"{body}{tail} — 도전자는 주문 없음")
 
 
+async def cost_review(upto: str, notify=None, review=None) -> list[tuple[str, bool]] | None:
+    """날짜별 비용표(`cost_table`, 12-01) — 2027-01 부터 그 달 첫 실행에 `lab_cost_calib` 선언대로 다시 잰다.
+    반환: 알림 [(문구, critical)] · 표를 못 읽으면 None(오늘 리그를 기록하지 않는다 — 조용히 옛 비용으로 돌지 않는다).
+    점검 계산이 실패하면 critical 하나를 남기고 직전 표로 기록한다(그 달은 '점검함'으로 적히지 않아 다음 실행이 다시 한다)."""
+    import cost_table as CT
+    if notify is None:
+        from ops_base import notify
+    msgs: list[tuple[str, bool]] = []
+    try:
+        row = (review or CT.review)(upto)
+        if row is not None:
+            msgs.append((f"💸 [I3 리그] 비용표 {upto[:7]} 점검 — {CT.summary(row)} "
+                         f"({row['from']} 뒤 매매부터 · 11-30 선언 lab_cost_calib, 지난 기록은 그대로)", False))
+    except CT.CostTableError:
+        pass                                   # 아래 entries() 가 같은 오류로 멈춘다
+    except Exception as e:                     # noqa: BLE001 — 점검 실패는 알리고 직전 표로
+        msgs.append((f"⛔ [I3 리그] 비용표 {upto[:7]} 점검 실패 — 직전 표로 기록, 다음 실행이 다시 잰다: "
+                     f"{type(e).__name__}: {str(e)[:160]}", True))
+    try:
+        CT.entries()
+    except CT.CostTableError as e:
+        await notify(f"⛔ [I3 리그] 비용표를 믿을 수 없다 — 오늘 리그 기록 안 함: {e}", critical=True)
+        return None
+    return msgs
+
+
 async def main_async(now: datetime) -> int:
     import i3_live as LV
     from ops_base import notify
@@ -818,6 +854,9 @@ async def main_async(now: datetime) -> int:
     # 장중엔 오늘 일봉이 미완성 — 15:35 전이면 어제까지만 본다
     upto = (today if now.time() >= AFTER_CLOSE and today in base and today in kospi
             else max(d for d in base if d < today))
+    cost_msgs = await cost_review(upto)
+    if cost_msgs is None:
+        return 1
     status = json.loads(STATUS_FILE.read_text(encoding="utf-8")) if STATUS_FILE.exists() else {}
     retired = set((status.get("retired") or {}).keys())
     res = run_league(data, start, equity, upto, tuple(m for m in MEMBERS if m.name not in retired))
@@ -854,6 +893,7 @@ async def main_async(now: datetime) -> int:
             row[f"{_slug(n)}_nav"], row[f"{_slug(n)}_w"] = v["nav"], "" if v["w"] is None else v["w"]
     append_history(row)
     new_status, msgs = govern(status, res, MEMBERS, upto, navs)
+    msgs = cost_msgs + msgs
     AIO.write_text(STATUS_FILE, json.dumps(new_status, ensure_ascii=False, indent=2))
     print(json.dumps(rec, ensure_ascii=False, indent=2))
     await notify(weekly_table(rec) if now.weekday() == 4 else summary_line(rec))

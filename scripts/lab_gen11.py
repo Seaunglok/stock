@@ -77,9 +77,11 @@ EQUITY, END, CASH = G4.EQUITY, G4.END, G4.CASH
 SIDE_COST = L.side_cost(False, False)
 
 
-def combine_n(curves: list[tuple[list[str], list[float]]], side_cost: float = SIDE_COST) -> L.SimResult:
+def combine_n(curves: list[tuple[list[str], list[float]]], side_cost: float = SIDE_COST,
+              cost_fn=None) -> L.SimResult:
     """몫 곡선들을 더한다 — 첫 몫의 날짜 중 모든 몫에 값이 있는 날만, 매년 첫 거래일 종가에 같은 비중으로 되돌리고
-    옮긴 금액 합 × 편도 비용 × 2 를 뺀다(`lab_aggr_gen3.combine` 의 n 몫판)."""
+    옮긴 금액 합 × 편도 비용 × 2 를 뺀다(`lab_aggr_gen3.combine` 의 n 몫판).
+    cost_fn(재조정일) → 편도 비용 — 리그가 날짜별 비용표를 넘긴다(12-01). 없으면 side_cost."""
     maps = [dict(zip(ds, cs)) for ds, cs in curves]
     n = len(maps)
     units = [1.0] * n
@@ -92,7 +94,7 @@ def combine_n(curves: list[tuple[list[str], list[float]]], side_cost: float = SI
         if prev is not None and d[:4] != prev[:4]:
             nav = sum(vals)
             moved = sum(abs(v - nav / n) for v in vals) / 2
-            nav -= 2 * side_cost * moved
+            nav -= 2 * (cost_fn(d) if cost_fn else side_cost) * moved
             units = [(nav / n) / m[d] for m in maps]
             vals = [nav / n] * n
         out.dates.append(d)

@@ -180,14 +180,20 @@ class SimResult:
     turnover: float = 0.0        # 누적 매매대금 / 평균 자산
 
 
-def side_cost(taxed: bool, sell: bool) -> float:
+def side_cost(taxed: bool, sell: bool, day: str | None = None, code: str | None = None,
+              i3_style: bool = False) -> float:
+    """편도 비용(소수). day 를 주면 날짜별 비용표(`cost_table`, 12-01 — 2027-01 점검 뒤 매매부터 실측 보정값),
+    안 주거나 적용일 전이면 옛 가정 그대로(수수료 1.5 + 슬리피지 10bp, 주식 매도세)."""
+    if day is not None:
+        import cost_table as CT
+        return CT.side_rate(day, code, sell, taxed, i3_style)
     bps = C.FEE_BPS + C.SLIPPAGE_BPS + (C.TAX_BPS if (taxed and sell) else 0.0)
     return bps / 10_000.0
 
 
 def simulate(assets: dict[str, Asset], dates: list[str],
              target: Callable[..., dict[str, float] | None],
-             equity: float = 0.0, pass_nav: bool = False) -> SimResult:
+             equity: float = 0.0, pass_nav: bool = False, i3_style: bool = True) -> SimResult:
     """매일 종가 후 target(i, date) 를 부른다 → {code: 비중} 이면 **다음 날 시가**에 그 비중으로 맞춘다.
 
     pass_nav=True 면 target(i, date, nav) — 그날 **종가 기준 자기 자산**을 넘겨준다(낙폭 예산처럼
@@ -196,6 +202,9 @@ def simulate(assets: dict[str, Asset], dates: list[str],
     None 을 돌려주면 그대로 유지. 비중 합 < 1 이면 나머지는 현금. equity>0 이면 정수 주식수
     (소액 계좌 제약), 0 이면 소수 단위(지수형 연구용). 바가 없는 날(정지·휴장 차이)은 그 종목을
     직전 종가로 평가하고 매매하지 않는다.
+
+    비용은 체결일 기준 날짜별 비용표(`side_cost(…, day=체결일)`). i3_style=False 면 069500·488770 도 '기타' 값 —
+    공격형 리그·종가 체결처럼 I3 방식(동시호가 매도 · 개장 + 5분 30초 매수)이 아닌 매매(12-01, `lab_cost_calib` 선언).
     """
     cash = equity if equity > 0 else 1.0
     integer = equity > 0
@@ -224,7 +233,7 @@ def simulate(assets: dict[str, Asset], dates: list[str],
                     goal = math.floor(goal)
                 if pos[c] > goal:
                     q = pos[c] - goal
-                    cash += q * px[c] * (1 - side_cost(assets[c].taxed, True))
+                    cash += q * px[c] * (1 - side_cost(assets[c].taxed, True, d, c, i3_style))
                     traded += q * px[c]
                     res.trades += 1
                     pos[c] = goal
@@ -239,7 +248,7 @@ def simulate(assets: dict[str, Asset], dates: list[str],
                     goal = math.floor(goal)
                 have = pos.get(c, 0.0)
                 if goal > have:
-                    unit = px[c] * (1 + side_cost(assets[c].taxed, False))
+                    unit = px[c] * (1 + side_cost(assets[c].taxed, False, d, c, i3_style))
                     q = min(goal - have, cash / unit)
                     if integer:
                         q = math.floor(q)

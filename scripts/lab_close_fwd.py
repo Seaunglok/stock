@@ -83,6 +83,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import cost_table as CT  # noqa: E402  — 날짜별 비용표(12-01 — 2027-01 점검 뒤 매매부터 '기타' 실측 보정값)
 import lab_fear as F  # noqa: E402  — 공격형 공통(자금·MDD 한도·기준 종목)
 import lab_orb as B  # noqa: E402  — 공격형 단타 공통(비용·분봉 폴더)
 import market_session as MS  # noqa: E402
@@ -180,7 +181,7 @@ def cond_block(cond: str, side: str, sig_c: float, sig_bars: list[dict], open_t,
 
 def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[dict], inv_bars: list[dict],
               close_t=MS.NORMAL_CLOSE, ma=NO_FILTER, cond: str | None = None, vol_ref: float | None = None,
-              open_t=MS.NORMAL_OPEN) -> dict:
+              open_t=MS.NORMAL_OPEN, cost: float = SIDE_COST) -> dict:
     """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), 'r': 그날 등락, ...}. 순수 함수.
     ma: NO_FILTER(H1) · 숫자(H2 — 신호 가격이 그 위면 롱만, 아래면 인버스만) · None(H2 인데 20일선 계산 불가 → 쉼).
     cond: None(H2) · 'vol'(H3, vol_ref = 직전 20일 중간값) · 'lead'(H4) · 'trend'(H5) — 20일선 조건 뒤에 본다."""
@@ -215,7 +216,7 @@ def close_day(prev_close: float | None, sig_bars: list[dict], long_bars: list[di
     else:
         last = [t for t in sorted(pb) if t_entry <= t <= t_close]
         exit_px, how = pb[last[-1]]["c"], f"마감 봉 없음 → {last[-1]} 종가"
-    ret = (exit_px / entry - 1) - 2 * SIDE_COST
+    ret = (exit_px / entry - 1) - 2 * cost
     return {"side": side, "ret": ret, "r": r, "entry": entry, "exit": exit_px, "t_entry": t_entry, "how": how}
 
 
@@ -280,7 +281,7 @@ def run(px: dict, upto: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE
         ma = NO_FILTER if ma_days is None else ma_before(d, all_dates, minute_dir, calendar, ma_days, cache)
         vol_ref = vol_ref_before(d, all_dates, minute_dir, calendar, VOL_DAYS, vcache) if cond == "vol" else None
         x = close_day(prev_close, sig, _load(minute_dir, LONG, d), _load(minute_dir, INV, d), sess.close, ma,
-                      cond, vol_ref, sess.open)
+                      cond, vol_ref, sess.open, cost=CT.other_rate(d))     # 그날 비용표 '기타'(12-01)
         nav *= 1 + x["ret"]
         curve.append((d, nav))
         if "entry" in x:

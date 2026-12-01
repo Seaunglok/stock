@@ -80,8 +80,9 @@ REF_EQUITY = 3_650_000.0              # 보고만 — 계좌 전체로 잰 값(�
 FX_LONG = "FRED:DEXKOUS"              # 장기 스트레스 환율(1990~) — 10-29 구현 수정, 보고 항목이라 판정 무관
 
 
-def combine(a: L.SimResult, b: L.SimResult, side_cost: float = SIDE_COST) -> L.SimResult:
-    """두 절반의 곡선을 더한다 — 매년 첫 거래일 종가에 50:50 으로 되돌리고, 옮긴 금액 × 편도 비용 × 2 를 뺀다."""
+def combine(a: L.SimResult, b: L.SimResult, side_cost: float = SIDE_COST, cost_fn=None) -> L.SimResult:
+    """두 절반의 곡선을 더한다 — 매년 첫 거래일 종가에 50:50 으로 되돌리고, 옮긴 금액 × 편도 비용 × 2 를 뺀다.
+    cost_fn(재조정일) → 편도 비용 — 공격형 리그가 날짜별 비용표('기타')를 넘긴다(12-01). 없으면 side_cost."""
     mb = dict(zip(b.dates, b.curve))
     out = L.SimResult(trades=a.trades + b.trades)
     ua = ub = 1.0
@@ -93,7 +94,7 @@ def combine(a: L.SimResult, b: L.SimResult, side_cost: float = SIDE_COST) -> L.S
         if prev is not None and d[:4] != prev[:4]:
             nav = va + vb
             moved = abs(va - nav / 2)
-            nav -= 2 * side_cost * moved
+            nav -= 2 * (cost_fn(d) if cost_fn else side_cost) * moved
             ua, ub = (nav / 2) / ca, (nav / 2) / mb[d]
             va = vb = nav / 2
         out.dates.append(d)

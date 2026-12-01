@@ -125,9 +125,12 @@ def hh1_run(px: dict, upto: str, equity: float = EQUITY, start: str = HH_START) 
         return (NDQ, F.CASH), G3.us_target("i3", d[NDQ], NDQ, F.CASH), True
     if upto < start:
         return {"curve": [], "w_kr": None, "w_us": None}
-    a, b = SH.std_run(kr)(px, start, equity / 2, upto), SH.std_run(us)(px, start, equity / 2, upto)
+    # 공격형 리그 — 비용은 날짜별 비용표 '기타'(12-01, i3_style=False · 재조정도 '기타')
+    a = SH.std_run(kr, i3_style=False)(px, start, equity / 2, upto)
+    b = SH.std_run(us, i3_style=False)(px, start, equity / 2, upto)
     r = G3.combine(L.SimResult(dates=[d for d, _ in a["curve"]], curve=[v for _, v in a["curve"]]),
-                   L.SimResult(dates=[d for d, _ in b["curve"]], curve=[v for _, v in b["curve"]]))
+                   L.SimResult(dates=[d for d, _ in b["curve"]], curve=[v for _, v in b["curve"]]),
+                   cost_fn=lambda d: L.side_cost(False, False, d))
     return {"curve": list(zip(r.dates, r.curve)), "w_kr": a["w"], "w_us": b["w"]}
 
 
@@ -318,6 +321,12 @@ async def main_async(now: datetime) -> int:
     from i3_shadow import audit_gaps
     bad = {c: x for c, x in audit.items() if x is not None and x > AUDIT_TOL}
     gaps = audit_gaps(audit)
+    import cost_table as CT
+    try:                        # 날짜별 비용표(12-01) — 점검은 I3 리그가 한다, 여기선 읽기만. 못 읽으면 기록하지 않는다
+        CT.entries()
+    except CT.CostTableError as e:
+        await notify(f"⛔ [공격형 리그] 비용표를 믿을 수 없다 — 오늘 기록 안 함: {e}", critical=True)
+        return 1
     prev = json.loads(SHADOW_FILE.read_text(encoding="utf-8")) if SHADOW_FILE.exists() else {}
     models = run_members(px, upto)
     stopped, msgs = stop_alerts(models, prev.get("stopped") or {}, upto)

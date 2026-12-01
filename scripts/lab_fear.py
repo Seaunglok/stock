@@ -142,7 +142,8 @@ def run(px: dict, sig: str, lv: str, upto: str, anchor: str = ANCHOR, equity: fl
     if not dates:
         return {"curve": [], "held": [], "on_today": None, "entries": 0, "dates": []}
     on = fear_on(sig, px)
-    res = L.simulate({c: L.Asset(c, px[c]) for c in (asset, CASH)}, dates, fear_target(on, asset), equity)
+    res = L.simulate({c: L.Asset(c, px[c]) for c in (asset, CASH)}, dates, fear_target(on, asset), equity,
+                     i3_style=False)                    # 공격형 리그 — 비용표 '기타'(12-01 `cost_table`)
     states = {d: on(d) for d in dates}
     held = [x for p, x in zip(dates, dates[1:]) if states[p]]
     return {"curve": list(zip(res.dates, res.curve)), "held": held, "on_today": bool(states[dates[-1]]),

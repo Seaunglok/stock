@@ -250,12 +250,15 @@ def vbreak_curve(ohlc: dict, cash: dict | None, dates: list[str], equity: float,
                  start: str | None = None, no_trade_on_start: bool = False, costs: bool = True
                  ) -> tuple[list[str], list[float], int, list[str]]:
     """변동성 돌파 자산곡선 — 돌파한 날 그 가격에 사서 다음 날 시가에 판다. 안 산 날은 현금 자리 수익.
-    비용: 매수·매도 각각 수수료+슬리피지(ETF 매도세 없음, strategy_lab._side_cost 와 같은 값).
+    비용: 매수·매도 각각 수수료+슬리피지(ETF 매도세 없음) — 체결일의 날짜별 비용표 '기타'(장중 돌파 매수라 I3 방식 아님,
+    12-01 `cost_table`; 적용일 전엔 strategy_lab.side_cost 옛 값 그대로).
     no_trade_on_start: 리그용 — 출발일(판단 종가)엔 사지 않는다(그날 장중 매수는 출발선보다 앞선다).
     반환: (날짜, 자산, 매매 수, 돌파 매수한 날)."""
-    buy_c, sell_c = (L.side_cost(False, False), L.side_cost(False, True)) if costs else (0.0, 0.0)
+    def cost(d: str, sell: bool) -> float:
+        return L.side_cost(False, sell, d) if costs else 0.0
     nav, out_d, out_v, trades, buys = equity, [], [], 0, []
     held = None                                         # 전날 돌파 매수가
+    held_c = 0.0                                        # 그 매수일의 매수 비용
     prev = None
     for d in dates:
         if start and d < start:
@@ -264,7 +267,7 @@ def vbreak_curve(ohlc: dict, cash: dict | None, dates: list[str], equity: float,
         b = ohlc.get(d)
         if held is not None:                            # 1) 전날 산 것 — 오늘 시가에 판다
             if b:
-                nav *= b["open"] * (1 - sell_c) / (held * (1 + buy_c))
+                nav *= b["open"] * (1 - cost(d, True)) / (held * (1 + held_c))
                 held = None
         elif cash is not None and prev in cash and d in cash and out_d:
             nav *= cash[d]["close"] / cash[prev]["close"]   # 안 산 날은 현금 자리 수익
@@ -274,9 +277,10 @@ def vbreak_curve(ohlc: dict, cash: dict | None, dates: list[str], equity: float,
             level = b["open"] + k * (p["high"] - p["low"])
             if b["high"] >= level:
                 held = max(b["open"], level)
+                held_c = cost(d, False)
                 trades += 1
                 buys.append(d)
-                mark = nav * b["close"] * (1 - sell_c) / (held * (1 + buy_c))   # 장부는 종가 평가
+                mark = nav * b["close"] * (1 - cost(d, True)) / (held * (1 + held_c))   # 장부는 종가 평가
         out_d.append(d)
         out_v.append(mark)
         prev = d
@@ -297,7 +301,7 @@ def _sim(codes_bars: dict, dates, target, fill_same_close: bool = False) -> L.Si
         if rest > 1e-9 and CASH in codes_bars:
             out[CASH] = out.get(CASH, 0.0) + rest
         return out
-    return L.simulate(assets, dates, tt, EQUITY)
+    return L.simulate(assets, dates, tt, EQUITY, i3_style=not fill_same_close)
 
 
 def specs(px: dict, dates: list[str]) -> dict[str, tuple]:

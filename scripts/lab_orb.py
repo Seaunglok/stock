@@ -81,8 +81,9 @@ def _first5(bars: list[dict]) -> tuple[float, float, float, float] | None:
     return xs[0]["o"], max(x["h"] for x in xs), min(x["l"] for x in xs), xs[-1]["c"]
 
 
-def orb_day(signal: list[dict], long_bars: list[dict], inv_bars: list[dict]) -> dict:
-    """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), ...}. 순수 함수."""
+def orb_day(signal: list[dict], long_bars: list[dict], inv_bars: list[dict], cost: float = SIDE_COST) -> dict:
+    """하루 결과 — {'side': 'long'|'inv'|None, 'ret': 순수익(자본 대비 소수), ...}. 순수 함수.
+    cost = 편도 비용 — `replay` 가 그날의 날짜별 비용표 '기타'를 넘긴다(12-01, 적용일 전엔 SIDE_COST 그대로)."""
     s5 = _first5(signal)
     if s5 is None:
         return {"side": None, "ret": 0.0, "why": "첫 5분 자료 없음"}
@@ -110,7 +111,7 @@ def orb_day(signal: list[dict], long_bars: list[dict], inv_bars: list[dict]) -> 
         if b["h"] >= target:
             exit_px, how = max(target, b["o"]), "익절"
             break
-    ret = size * (exit_px / entry - 1) - size * 2 * SIDE_COST
+    ret = size * (exit_px / entry - 1) - size * 2 * cost
     return {"side": side, "ret": ret, "size": size, "entry": entry, "stop": stop, "target": target,
             "exit": exit_px, "how": how}
 
@@ -123,8 +124,9 @@ def _price_at(by: dict, sorted_ts: list[str], t: str, field: str) -> float | Non
     return by[nxt]["o"] if nxt else None
 
 
-def orb_day_k(signal: list[dict], long_bars: list[dict], inv_bars: list[dict], beta=B3_BETA) -> dict:
-    """B3 하루 결과 — 판단·손절·익절은 KODEX200(signal) 가격, 체결은 상품 분봉. 순수 함수."""
+def orb_day_k(signal: list[dict], long_bars: list[dict], inv_bars: list[dict], beta=B3_BETA,
+              cost: float = SIDE_COST) -> dict:
+    """B3 하루 결과 — 판단·손절·익절은 KODEX200(signal) 가격, 체결은 상품 분봉. 순수 함수. cost 는 orb_day 와 같다."""
     s5 = _first5(signal)
     if s5 is None:
         return {"side": None, "ret": 0.0, "why": "첫 5분 자료 없음"}
@@ -163,7 +165,7 @@ def orb_day_k(signal: list[dict], long_bars: list[dict], inv_bars: list[dict], b
         exit_px = pb[CLOSE_T]["c"] if CLOSE_T in pb else (pb[pts[-1]]["c"] if pts else None)
     if exit_px is None:
         return {"side": side, "ret": 0.0, "why": "상품 청산 봉 없음(쉼)"}
-    ret = size * (exit_px / entry - 1) - size * 2 * SIDE_COST
+    ret = size * (exit_px / entry - 1) - size * 2 * cost
     return {"side": side, "ret": ret, "size": size, "entry": entry, "stop": stop_k, "target": target_k,
             "exit": exit_px, "how": how, "basis": "KODEX200"}
 
@@ -179,11 +181,14 @@ def _load_day(code: str, day: str) -> list[dict]:
 
 
 def replay(variant: str, start: str = B_START, end: str = "9999-12-31") -> list[tuple[str, dict]]:
-    """저장된 분봉으로 날마다 orb_day(B3 는 orb_day_k) — 신호 종목 파일이 있는 날만, 변형의 시작일부터."""
+    """저장된 분봉으로 날마다 orb_day(B3 는 orb_day_k) — 신호 종목 파일이 있는 날만, 변형의 시작일부터.
+    비용 = 그날의 날짜별 비용표 '기타'(장중 매매 — 12-01 `cost_table`, 적용일 전엔 SIDE_COST 와 같은 값)."""
+    import cost_table as CT
     start = max(start, start_of(variant))
     days = sorted(p.stem for p in (MINUTE_DIR / SIGNAL).glob("*.json") if start <= p.stem <= end)
     fn = orb_day_k if variant == "B3" else orb_day
-    return [(d, fn(_load_day(SIGNAL, d), _load_day(VARIANTS[variant], d), _load_day(INV, d))) for d in days]
+    return [(d, fn(_load_day(SIGNAL, d), _load_day(VARIANTS[variant], d), _load_day(INV, d), cost=CT.other_rate(d)))
+            for d in days]
 
 
 def main() -> int:

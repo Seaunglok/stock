@@ -262,8 +262,10 @@ def simulate(start: str, end: str, top_n: int, cfg: TrendConfig, costs: Costs, s
              regime_ma: int = 0, breadth_min: float = 0.0,
              exits: tuple[str, ...] = ("partial", "trail", "ma", "hold"),
              sim_from: str = "", sim_to: str = "",
-             pit_pool: int = 0, snapshot: str = "") -> Result:
+             pit_pool: int = 0, snapshot: str = "", cost_fn=None) -> Result:
     """일자별 포트폴리오 시뮬. sector_cap<=0 이면 상한 없음. partial_on=False 면 순수 트레일.
+
+    cost_fn(날짜) → (매수 계수, 매도 계수) 또는 None(= costs 그대로). I3 리그 「추세추종」 멤버가 날짜별 비용표를 넘긴다(12-01).
 
     hard_stop_pct: 진입가 -X% 하드손절(트레일 floor). 라이브 TREND_HARD_STOP_PCT 미러용.
     pit_pool: >0 이면 시점별 유니버스 — 신호 후보와 breadth 를 **그날의** 시총 상위 top_n 으로
@@ -288,8 +290,9 @@ def simulate(start: str, end: str, top_n: int, cfg: TrendConfig, costs: Costs, s
                  if (not sim_from or d >= sim_from) and (not sim_to or d <= sim_to)]
         if not dates:
             raise ValueError(f"시뮬 구간이 비었다: {sim_from}~{sim_to}")
-    buy_f = 1 + (costs.fee + costs.slip) / 100.0             # 매수 체결가 가산(수수료+슬리피지)
-    sell_f = 1 - (costs.tax + costs.fee + costs.slip) / 100.0  # 매도 체결가 차감(세금+수수료+슬리피지)
+    base_buy_f = 1 + (costs.fee + costs.slip) / 100.0             # 매수 체결가 가산(수수료+슬리피지)
+    base_sell_f = 1 - (costs.tax + costs.fee + costs.slip) / 100.0  # 매도 체결가 차감(세금+수수료+슬리피지)
+    buy_f, sell_f = base_buy_f, base_sell_f
     need = cfg.ma_slow + 1
 
     cash = START_EQUITY
@@ -306,6 +309,8 @@ def simulate(start: str, end: str, top_n: int, cfg: TrendConfig, costs: Costs, s
         return eq
 
     for di, date_str in enumerate(dates):
+        if cost_fn is not None:
+            buy_f, sell_f = cost_fn(date_str) or (base_buy_f, base_sell_f)
         # ── 1) 전일 신호 → 금일 시가 진입 (슬롯·섹터·현금 한도) ──
         if pending:
             eq_now = equity_at(date_str)   # 사이징 기준 예탁자산(당일 시가 시점 근사)

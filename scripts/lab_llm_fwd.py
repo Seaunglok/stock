@@ -106,15 +106,15 @@ def run(px: dict, upto: str, sig: dict[str, int] | None = None, equity: float = 
             first["w"] = True
             return targets.get(0, {CASH: 1.0})
         return targets.get(i)
-    res = L.simulate({c: L.Asset(c, px[c]) for c in (INV, LONG, CASH)}, dates, target, equity)
-    cost = L.side_cost(False, False)
+    res = L.simulate({c: L.Asset(c, px[c]) for c in (INV, LONG, CASH)}, dates, target, equity, i3_style=False)
     done = []
     for a, b, s in trades:
         if 0 <= b < len(dates) and a < len(dates):
             c = asset(s)
             o0, o1 = px[c][dates[a]].get("open"), px[c][dates[b]].get("open")
-            if o0 and o1:
-                done.append({"entry": dates[a], "exit": dates[b], "side": s, "ret": o1 / o0 - 1 - 2 * cost})
+            if o0 and o1:       # 비용 = 산 날·판 날의 비용표 '기타'(공격형 리그, 12-01 — 적용일 전엔 옛 11.5bp × 2 그대로)
+                cost = L.side_cost(False, False, dates[a]) + L.side_cost(False, True, dates[b])
+                done.append({"entry": dates[a], "exit": dates[b], "side": s, "ret": o1 / o0 - 1 - cost})
     holding = trades[-1][2] if trades and trades[-1][1] == -1 else 0
     return {"curve": list(zip(res.dates, res.curve)), "trades": done, "on_today": holding, "dates": dates,
             "signals": {d: s for d, s in sig.items() if d <= upto}}

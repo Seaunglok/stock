@@ -41,4 +41,9 @@ REM slow or failed call cannot delay anything above. Does not change RC; a failu
 echo ---- llm_news %TIME% >> logs\i3\i3_task.log
 "D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\llm_news.py >> logs\i3\i3_task.log 2>&1
 echo llm_news_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
+REM Claude news judgment N2 (12-03 - same text, question without a 'flat/unsure' answer: up or down + confidence).
+REM Separate clean call after N1, so N2 never sees N1's answer - scripts\llm_news_n2.py. Does not change RC.
+echo ---- llm_news_n2 %TIME% >> logs\i3\i3_task.log
+"D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\llm_news_n2.py >> logs\i3\i3_task.log 2>&1
+echo llm_news_n2_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
 exit /b %RC%

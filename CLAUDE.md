@@ -10,8 +10,8 @@
 
 - **실전(실계좌·실주문)**: 방어형 ETF 자동매매(I3) 하나 — KODEX200 ↔ KODEX 머니마켓액티브(488770).
 - **그림자 기록(주문 없음)**: I3 도전자 리그 26 멤버(11-19 「가치저변동」 등록일 11-20 · 11-20 X10a 등록일 11-23, 정원 30 ·
-  **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 20 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌 · **12-01 SCAN-S1·S2 단타 대상 ETF 스캐너** ·
-  **12-01 밤 THEME-S·N 주도 테마 대장주 10시 매매 — 첫 개별주 멤버**).
+  **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01**) · 공격형 리그 21 멤버(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌 · **12-01 SCAN-S1·S2 단타 대상 ETF 스캐너** ·
+  **12-01 밤 THEME-S·N 주도 테마 대장주 10시 매매 — 첫 개별주 멤버** · **12-03 LLM-N2 보합 없는 Claude 뉴스 판단**).
 - **수집**: 시장 일지(수급·뉴스·공시·밤사이 미국·일정) · 연구용 수급 이력 2010~ · 1분봉 **31종목**(12-01 운용자 "추천대로" —
   단타 대상 ETF 25묶음 대표 23 추가 `collect_i3_minutes.SCAN_CODES`, 못 받거나 봉 0개면 텔레그램 「⚠️ [분봉]」)
   (종목별 외인 ka10008 은 11-18 중단 · **12-01 운용자: 다시 켜지 않음**).
@@ -30,7 +30,7 @@
 | 평일 08:50 | `I3Trade` → `i3_live.py --phase trade` | 전날 판단대로 매매(대기 판단 없으면 건너뜀) |
 | 매일 09:00 | `ClaudeCliDaily` → `cmd /k claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. 다시 만들기 `scripts/register_claude_daily.ps1` |
 | 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
-| 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) |
+| 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~) |
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
 
 비활성: `TrendPaperDaily` · `TrendJournalNotion` · **`TrendForeignFlowDaily`(11-18 — 종목별 외인 ka10008, 종료한 추세추종 검증용.
@@ -131,6 +131,8 @@
   최근 20거래일 정점 대비 20% 꺾인 뒤, 11-11~) · HH1(한미 반반 × 한국 2배, 운용자 예외 `aggr_shadow.EXCEPTIONS`) ·
   **FLOW-S1(외국인 극단 순매도 뒤 인버스 20일, `lab_flow_fwd`, 11-24 신호부터 — 판정은 완료 거래 10번 뒤)** ·
   **LLM-N1(Claude 뉴스 판단 5일 양방향, `lab_llm_fwd`, 11-26 판단부터 — 운용자 11-25 "바로 후보로", 판정 = 판단 기록 120 + 완료 거래 10)** ·
+  **LLM-N2(같은 규칙, 신호만 보합 없는 N2 판단 — N1 이 첫 7일 전부 0 이라 거래가 없어서, 운용자 12-03 "계속계속 발전을 하고 싶어",
+  `lab_llm_fwd#N2`, 12-03 판단 → 12-04 시가부터, 늘 KODEX200 이나 인버스를 든다)** ·
   **CLOSE-H2(마감 헤지 수요 따라가기 — 그날 ±1% 면 14:50 같은 방향 → 마감 동시호가 청산 + 20일선 방향 조건(위면 롱만·아래면 인버스만),
   `lab_close_fwd`, 12-01 부터 — 운용자 11-30 "넣어줘" → "조건이 더 붙어야지", 재 보지 않고 넣음, 판정 = 기록 60 + 완료 거래 20)** ·
   **CLOSE-H3·H4·H5(H2 + 문헌 조건 하나씩: 거래량 많은 날(Gao 외 2018) · 직전 30분 같은 방향(Gao 외 r12) · 추세일(라쉬케) — 운용자 11-30
@@ -170,6 +172,11 @@
   다음 5거래일 코스피 direction −2~+2 · risk 를 묻는다 → `data/llm_news/daily.csv` + 넣은 글 `inputs/`. 그날 안에만·하루 한 번·거래일만,
   지난 날은 안 채운다. 가설 L1(부정 → 뒤 5일 약함)·L2 — N2 와 같은 잣대 + 구간 섞기 p ≤ 0.01, **판정 120거래일(2027-05 무렵)** —
   [docs/2026-11-25-llm-news-lab.md](docs/2026-11-25-llm-news-lab.md). 실패 알림 뒤 그날 안에 `python scripts\llm_news.py` 재실행.
+  **N2 `llm_news_n2.py`(12-03~, 운용자 "계속계속 발전")**: N1 이 첫 7거래일 전부 0(판단 유보)이라, N1 은 그대로 두고 **같은 글 · 질문 문단만
+  다른** 깨끗한 호출을 N1 다음에 따로 — direction −1/+1 중 반드시 하나(스키마가 0 을 막는다) + confidence 50~100 → `data/llm_news/n2.csv`
+  (글 `inputs/<날짜>.n2.txt`). 가설 L3(방향 적중 ≥ 다수 쪽 기저율 + 10%p · 오름·내림 각 15일+ · 구간 섞기 p ≤ 0.05/6), 판정 N2 120거래일
+  (2027-06 무렵). N1 함수는 매개변수만 늘렸고 기본값이면 N1 글이 글자 하나 다르지 않다(12-03 SHA256 대조 · 시험이 잠근다).
+  실패 알림 뒤 그날 안에 `python scripts\llm_news_n2.py` 재실행.
 
 ## 6. Notion — 쓰기 전에 [docs/notion-guide.md](docs/notion-guide.md) 를 먼저 읽는다
 
@@ -226,7 +233,7 @@
   `trend_lock.py` · `trend_watchdog.py`. trend_* 는 종료한 트랙 이름을 단 공용 기반이고, 구현은 옮기지 않았다(.env 로드 순서·
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
-- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `collect_i3_minutes.py` ·
+- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `collect_i3_minutes.py` ·
   `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·

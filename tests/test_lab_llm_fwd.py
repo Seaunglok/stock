@@ -82,6 +82,40 @@ def test_run_records_trade_and_verdict_waits_for_records_and_trades():
     assert v["judged"] and v["pass"]
 
 
+def test_n2_declaration_same_rules_forward_only_and_registered():
+    import llm_news_n2 as N2
+    assert (W.NAME_N2, W.ANCHOR_N2, W.START_N2, W.DECLARED_N2) == ("LLM-N2", "2026-12-03", "2026-12-03", "2026-12-03")
+    assert W.START_N2 == N2.START and W.HOLD == N.H
+    row = [r for r in T.TRIALS if r[3] == "scripts/lab_llm_fwd.py#N2"]
+    assert len(row) == 1 and row[0][2] == 1 and row[0][0] == W.DECLARED_N2
+    assert A.MEMBERS.index(W.NAME_N2) == A.MEMBERS.index(W.NAME) + 1 and W.NAME_N2 in A.DISPLAY
+
+
+def test_n2_member_reads_file_written_by_n2_record_and_is_always_in(tmp_path):
+    """★ 실제 경계: llm_news_n2.record 가 쓴 n2.csv 를 run_n2 가 읽는다. 보합이 없으니 5일마다 이어 타거나 바꿔 탄다."""
+    import json
+    import llm_news_n2 as N2
+    from test_llm_news import _journal
+    days = _wdays("2026-12-03", 16)
+    out, inp = tmp_path / "n2.csv", tmp_path / "inputs"
+    dirs = {days[0]: -1, days[5]: -1, days[10]: +1}                        # 청산 판단일(5·10)에만 의미가 있다
+    for d in days:
+        jd = _journal(tmp_path / d, day=d)
+        s = dirs.get(d, 1 if d > days[10] else -1)
+        raw = json.dumps({"subtype": "success", "modelUsage": {N.MODEL: {}},
+                          "structured_output": {"direction": s, "confidence": 60, "risk": "보통", "reason": "r"}})
+        now = dt.datetime.fromisoformat(d + "T15:56:00")
+        N2.record(now, journal_dir=jd, out=out, inputs=inp, asker=lambda p, raw=raw: N2.parse_answer(raw))
+    assert len(N2.load(out)) == len(days) and {r["direction"] for r in N2.load(out)} == {"-1", "1"}
+    assert W.signals(out, W.START_N2) == {d: dirs.get(d, 1 if d > days[10] else -1) for d in days}
+    opens = [1000.0] * len(days)
+    r = W.run_n2(_px(days, opens), days[-1], path=out)
+    assert r["curve"][0] == (W.ANCHOR_N2, W.EQUITY) and r["on_today"] == 1
+    assert [(t["entry"], t["exit"], t["side"]) for t in r["trades"]] == [(days[1], days[11], -1)]   # 5일 → 이어서 5일 → 바꿔 탐
+    targets, trades = W.plan(days, W.signals(out, W.START_N2))
+    assert trades == [(1, 11, -1), (11, -1, 1)] and targets[10] == {W.LONG: 1.0}
+
+
 def test_aggr_league_runs_member_without_signals():
     """판단이 아직 없거나 전부 0 이면 현금 자리(488770)만 — 처음 살 때 비용만 빠지고 그대로(오류 아님, FLOW-S1 과 같다)."""
     days = [W.ANCHOR] + _wdays("2026-11-26", 5)

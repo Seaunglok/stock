@@ -10,7 +10,8 @@ I3 리그(i3_shadow)와 따로 둔다 — I3 리그는 입장 조건(E1~E3)·정
         ORB-B3 (손절·익절을 KODEX200 가격으로, 11-11~) · FEAR-P1 · FEAR-P2 (공포 정점 뒤 매수, 11-10 판단 → 11-11 시가~)
         — 2주 기록의 약점에서 만든 변형(운용자 11-10 선택), 앞으로만
         FLOW-S1 (외국인 극단 순매도 뒤 인버스 20일, lab_flow_fwd, 11-24 신호~) · LLM-N1 (Claude 뉴스 판단 5일 양방향,
-        lab_llm_fwd, 11-26 판단~ — 운용자 11-25 "바로 후보로") — 앞으로만
+        lab_llm_fwd, 11-26 판단~ — 운용자 11-25 "바로 후보로") — 앞으로만 · LLM-N2 (같은 규칙, 신호만 보합 없는 N2 판단
+        `llm_news_n2`, 12-03 판단~ — 운용자 12-03 "계속계속 발전을 하고 싶어") — 앞으로만
         CLOSE-H2 (마감 헤지 수요 따라가기 — 그날 ±1% 면 마지막 30분 같은 방향 + 20일선 방향 조건(위면 롱만·아래면 인버스만),
         lab_close_fwd, 12-01~ — 운용자 11-30 "넣어줘" → "조건이 더 붙어야지") · CLOSE-H3·H4·H5 (H2 + 문헌 조건 하나씩:
         거래량 많은 날 · 직전 30분 같은 방향 · 추세일 — 운용자 11-30 "논문이나 투자 대가들의 책들에서 나오는 조건") — 앞으로만.
@@ -69,7 +70,8 @@ EXCEPTIONS = {   # 입장 조건 밖으로 들어온 멤버 — 운용자 결정
     "HH1": "운용자 예외(10-29): '넣어줘' — 3세대 P2(연 16.5% < 21.75%)·P3·P5 미달. 연수익÷MDD 0.85~1.13 · "
            "P4(롤링 3년 > 0) 첫 통과라 앞으로의 기록으로 본다. 1998~ 장기 MDD 26.4%·3년 최악 −24.6% 를 알고 넣음",
 }
-MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME) + tuple(n for n, _ in CW.VARIANTS)
+MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME, LW.NAME_N2)
+           + tuple(n for n, _ in CW.VARIANTS)
            + tuple(n for n, _ in SC.VARIANTS) + tuple(n for n, _ in TH.VARIANTS))
 # Notion 표시 이름(「풀네임(줄임말)」) — 멤버를 늘리면 여기 함께(테스트가 빠짐을 잡는다) + Notion 공격형 리그 멤버DB 1행.
 # 11-12 리팩터링: 전엔 i3_notion_sync.AGGR_DISPLAY 에 따로 있었다(지금은 그 이름이 이것을 가리킨다).
@@ -86,6 +88,7 @@ DISPLAY = {
     "HH1": "한미 반반 × 한국 2배(HH1)",
     FW.NAME: "외국인 극단 순매도 뒤 인버스 20일(FLOW-S1)",
     LW.NAME: "Claude 뉴스 판단 5일 양방향(LLM-N1)",
+    LW.NAME_N2: "Claude 뉴스 판단 보합 없음 5일 양방향(LLM-N2)",
     CW.NAME_H2: "마감 헤지 수요 따라가기 20일선 방향(CLOSE-H2)",
     CW.NAME_H3: "마감 헤지 수요 20일선 + 거래량 많은 날(CLOSE-H3)",
     CW.NAME_H4: "마감 헤지 수요 20일선 + 직전 30분 같은 방향(CLOSE-H4)",
@@ -221,14 +224,16 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
                                   "verdict": FW.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
     except Exception as e:          # noqa: BLE001
         out[FW.NAME] = {"error": f"{type(e).__name__}: {e}"}
-    try:
-        r = LW.run(px, upto, equity=equity)
-        held = {1: "KODEX200 보유(Claude 긍정 뒤 5일)", -1: "인버스 보유(Claude 부정 뒤 5일)"}.get(r["on_today"])
-        out[LW.NAME] = with_stat({**_record(r["curve"], equity), "trades": len(r["trades"]), "signals": r["signals"],
-                                  "today": held, "verdict": LW.verdict(r["curve"], r["trades"], len(LW.N.load()))},
-                                 r["curve"], cash, upto)
-    except Exception as e:          # noqa: BLE001
-        out[LW.NAME] = {"error": f"{type(e).__name__}: {e}"}
+    for name, runner, n_records in ((LW.NAME, lambda: LW.run(px, upto, equity=equity), lambda: len(LW.N.load())),
+                                    (LW.NAME_N2, lambda: LW.run_n2(px, upto, equity=equity), lambda: len(LW.N2.load()))):
+        try:                        # N1 = 11-25 질문 그대로 · N2 = 보합 없는 질문(12-03) — 매매 규칙은 같다
+            r = runner()
+            held = {1: "KODEX200 보유(Claude 긍정 뒤 5일)", -1: "인버스 보유(Claude 부정 뒤 5일)"}.get(r["on_today"])
+            out[name] = with_stat({**_record(r["curve"], equity), "trades": len(r["trades"]), "signals": r["signals"],
+                                   "today": held, "verdict": LW.verdict(r["curve"], r["trades"], n_records())},
+                                  r["curve"], cash, upto)
+        except Exception as e:      # noqa: BLE001
+            out[name] = {"error": f"{type(e).__name__}: {e}"}
     for name, cond in CW.VARIANTS:      # H2 = 20일선 방향 · H3~H5 = H2 + 문헌 조건 하나씩(운용자 11-30)
         try:
             r = CW.run(px, upto, equity=equity, ma_days=CW.MA_DAYS, cond=cond)

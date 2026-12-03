@@ -72,6 +72,10 @@ TRIALS: list[tuple[str, str, int, str]] = [
                    "(공격형 리그 앞으로만, 아이디어 장부 19번)", 2, "scripts/lab_scan_fwd.py"),
     ("2026-12-01", "주도 테마 대장주 10시 매매 THEME-S(대왕개미 홍인기 영상 — 9시 50분 기관·프로그램 수급 확인)·N(수급 확인 없음)"
                    "(공격형 리그 앞으로만, 아이디어 장부 20번)", 2, "scripts/lab_theme_fwd.py"),
+    ("2026-12-03", "Claude 뉴스 판단 N2 L3(보합 없이 오름·내림 — 적중, 앞으로만 · 판정 120거래일)(운용자 '계속계속 발전')", 1,
+     "scripts/llm_news_n2.py"),
+    ("2026-12-03", "Claude 뉴스 판단 N2 5일 양방향 LLM-N2(공격형 리그 앞으로만 — LLM-N1 규칙 그대로, 신호만 N2)", 1,
+     "scripts/lab_llm_fwd.py#N2"),
 ]
 
 

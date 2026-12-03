@@ -17,6 +17,18 @@ L1·L2(판단이 맞았나)와 따로, **실제로 굴렸으면 얼마였나**(�
          완료 거래당 평균(시가→시가, 왕복 비용 뺌) > 0 (FLOW-S1 과 같은 잣대). 실계좌 재검토 자격은 ㉔ S2(`aggr_shadow.with_stat`).
   정지선 그림자 MDD 30%(공격형 리그 공통 `aggr_shadow.stop_alerts`).
   장부   `lab_trials` +1(앞으로만도 센다).
+
+LLM-N2 — 보합 없는 N2 판단으로 같은 규칙 (2026-12-03 선언, 운용자 "계속계속 발전을 하고 싶어" — **앞으로만**)
+---------------------------------------------------------------------------------------------------------
+  왜     N1 판단이 첫 7거래일 전부 0 이라 LLM-N1 은 거래가 없다(판정까지 못 간다). N2(`llm_news_n2` — 같은 글, 0 칸 없는 질문)의
+         방향으로 **같은 규칙**을 나란히 굴린다. LLM-N1 은 그대로 둔다(선언 불변).
+  신호   `llm_news_n2.load()` 의 날 d(≥ START_N2): −1 → 인버스(114800) · +1 → KODEX200. 늘 둘 중 하나라 늘 들고 있다
+         (5일마다 청산 판단일의 N2 가 같으면 이어서, 반대면 바꿔 탄다 — `plan` 그대로). 확신도는 쓰지 않는다(보고만 —
+         문턱을 고르면 새 숫자를 고르는 것이다).
+  나머지  보유 HOLD(5) · d+1 시가 진입 · 50만원 · 정수 주식 · 비용 · 판정(N2 기록 120 + 완료 거래 10 · 누적 > 0 · MDD ≤ 30% ·
+         거래당 > 0) · 정지선 — 전부 LLM-N1 과 같다.
+  시작   START_N2 = ANCHOR_N2 = 2026-12-03(선언 커밋 뒤 그날 첫 N2 판단 → 12-04 시가 첫 진입). 출발은 12-03 종가 현금.
+  장부   `lab_trials` +1(`scripts/lab_llm_fwd.py#N2`).
 """
 from __future__ import annotations
 
@@ -31,6 +43,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
 
 import lab_fear as F  # noqa: E402  — 공격형 공통(자금·현금 자리·MDD 한도)
 import llm_news as N  # noqa: E402  — 판단 일지(신호 원천)
+import llm_news_n2 as N2  # noqa: E402  — 보합 없는 N2 판단 일지(LLM-N2 신호 원천, 12-03)
 import strategy_lab as L  # noqa: E402
 
 # ── 선언 ─────────────────────────────────────────────────────────────────────
@@ -46,6 +59,11 @@ JUDGE_MIN_TRADES = 10
 MAX_MDD_PCT = F.F_MAX_MDD_PCT
 EQUITY = F.F_EQUITY
 DECLARED_ON = "2026-11-25"
+# LLM-N2 (12-03) — 신호 원천만 다르다
+NAME_N2 = "LLM-N2"
+ANCHOR_N2 = "2026-12-03"
+START_N2 = "2026-12-03"
+DECLARED_N2 = "2026-12-03"
 
 
 def asset(side: int) -> str:
@@ -91,9 +109,9 @@ def plan(dates: list[str], sig: dict[str, int], hold: int = HOLD) -> tuple[dict[
     return targets, trades
 
 
-def run(px: dict, upto: str, sig: dict[str, int] | None = None, equity: float = EQUITY) -> dict:
-    """ANCHOR 종가부터 upto 까지 그림자 기록."""
-    dates = [d for d in L.calendar(px[F.BASE], ANCHOR, upto)
+def run(px: dict, upto: str, sig: dict[str, int] | None = None, equity: float = EQUITY, anchor: str = ANCHOR) -> dict:
+    """anchor 종가부터 upto 까지 그림자 기록(기본 LLM-N1 — LLM-N2 는 `run_n2`)."""
+    dates = [d for d in L.calendar(px[F.BASE], anchor, upto)
              if d in px.get(INV, {}) and d in px.get(CASH, {}) and d in px.get(LONG, {})]
     if not dates:
         return {"curve": [], "trades": [], "on_today": 0, "dates": [], "signals": {}}
@@ -118,6 +136,11 @@ def run(px: dict, upto: str, sig: dict[str, int] | None = None, equity: float = 
     holding = trades[-1][2] if trades and trades[-1][1] == -1 else 0
     return {"curve": list(zip(res.dates, res.curve)), "trades": done, "on_today": holding, "dates": dates,
             "signals": {d: s for d, s in sig.items() if d <= upto}}
+
+
+def run_n2(px: dict, upto: str, equity: float = EQUITY, path: Path | None = None) -> dict:
+    """LLM-N2 — N2 판단(보합 없음)으로 같은 규칙. path 는 시험용(기본 `llm_news_n2.FILE`)."""
+    return run(px, upto, sig=signals(path or N2.FILE, START_N2), equity=equity, anchor=ANCHOR_N2)
 
 
 def verdict(curve: list[tuple[str, float]], done: list[dict], n_records: int) -> dict:

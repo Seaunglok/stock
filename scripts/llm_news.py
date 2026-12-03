@@ -111,8 +111,9 @@ def is_trading_day(rec: dict) -> bool:
     return bool(((c.get("flows_prelim") or {}).get("kospi") or {}))
 
 
-def build_prompt(day: str, rec: dict) -> tuple[str, int]:
-    """그날 일지 → (넣을 글, 제목 수). 같은 일지면 같은 글(정해진 순서·개수)."""
+def build_prompt(day: str, rec: dict, question: str = QUESTION) -> tuple[str, int]:
+    """그날 일지 → (넣을 글, 제목 수). 같은 일지면 같은 글(정해진 순서·개수).
+    question 은 N2(`llm_news_n2`, 12-03)가 자기 질문을 넣는 자리 — 기본값이면 11-25 선언의 글 그대로(글자 하나 다르지 않다)."""
     m, c = rec.get("morning") or {}, rec.get("close") or {}
     seen: set[str] = set()
 
@@ -134,7 +135,7 @@ def build_prompt(day: str, rec: dict) -> tuple[str, int]:
            if str(e.get("date", "")) >= day][:N_CALENDAR]
     win = (c.get("news_window") or [None, None])[1] or ""
     wd = WEEKDAY[datetime.fromisoformat(day).weekday()]
-    parts = [f"날짜: {day}({wd}) — 한국 장 마감(15:30) 뒤, {str(win)[11:16] or '장 마감 무렵'} 까지 나온 글.", QUESTION,
+    parts = [f"날짜: {day}({wd}) — 한국 장 마감(15:30) 뒤, {str(win)[11:16] or '장 마감 무렵'} 까지 나온 글.", question,
              f"\n[공시 — 주요사항보고 {len(dart)}건]", *(dart or ["- 없음"]),
              "\n[일정 — 오늘부터]", *(cal or ["- 없음"]),
              f"\n[대표 제목 {len(heads)}건]", *heads,
@@ -144,14 +145,16 @@ def build_prompt(day: str, rec: dict) -> tuple[str, int]:
 
 
 # ── 묻기 ─────────────────────────────────────────────────────────────────────
-def command() -> list[str]:
+def command(schema: dict = SCHEMA) -> list[str]:
+    """깨끗한 headless claude 명령. schema 는 N2(12-03)가 자기 답 형식을 넣는 자리 — 기본값이면 11-25 선언 그대로."""
     return [CLAUDE_EXE, "-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-            "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA, ensure_ascii=False),
+            "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(schema, ensure_ascii=False),
             "--system-prompt", SYSTEM]
 
 
-def parse_answer(raw: str) -> dict:
-    """headless claude JSON 결과 → 답. 형식이 어긋나거나 다른 모델이 답했으면 ValueError(대체하지 않는다)."""
+def envelope(raw: str) -> tuple[dict, dict]:
+    """headless claude JSON 결과 → (원문 dict, 구조화 답). 오류이거나 다른 모델이 답했으면 ValueError(대체하지 않는다).
+    N1·N2 공통 — 답 칸 검사는 각자 한다."""
     j = json.loads(raw)
     if j.get("is_error") or j.get("subtype") != "success":
         raise ValueError(f"claude 오류: {j.get('subtype')} {str(j.get('result'))[:200]}")
@@ -160,6 +163,12 @@ def parse_answer(raw: str) -> dict:
     a = j.get("structured_output")
     if not isinstance(a, dict):
         a = json.loads(j.get("result") or "{}")
+    return j, a
+
+
+def parse_answer(raw: str) -> dict:
+    """headless claude JSON 결과 → 답. 형식이 어긋나거나 다른 모델이 답했으면 ValueError(대체하지 않는다)."""
+    j, a = envelope(raw)
     d, r, why = a.get("direction"), a.get("risk"), a.get("reason")
     if not isinstance(d, int) or isinstance(d, bool) or not -2 <= d <= 2 or r not in ("높음", "보통", "낮음") \
             or not isinstance(why, str):
@@ -176,13 +185,14 @@ def child_env(base=None) -> dict:
     return env
 
 
-def ask(prompt: str, run=subprocess.run) -> dict:
+def ask(prompt: str, run=subprocess.run, cmd: list[str] | None = None, parse=None) -> dict:
+    """cmd·parse 는 N2(12-03)가 자기 명령(답 형식)·답 검사를 넣는 자리 — 없으면 11-25 선언 그대로."""
     RUN_DIR.mkdir(parents=True, exist_ok=True)
-    p = run(command(), input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S, cwd=RUN_DIR,
-            env=child_env())
+    p = run(cmd or command(), input=prompt, capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S,
+            cwd=RUN_DIR, env=child_env())
     if p.returncode != 0 and not (p.stdout or "").strip():
         raise ValueError(f"claude 종료코드 {p.returncode}: {(p.stderr or '')[-300:]}")
-    return {**parse_answer(p.stdout), "_raw": p.stdout}        # 원문은 record 가 inputs/<날짜>.answer.json 으로(감사용)
+    return {**(parse or parse_answer)(p.stdout), "_raw": p.stdout}   # 원문은 record 가 inputs/<날짜>.answer.json 으로(감사용)
 
 
 # ── 기록 ─────────────────────────────────────────────────────────────────────
@@ -194,8 +204,10 @@ def load(path: Path = FILE) -> list[dict]:
 
 
 def record(now: datetime, day: str | None = None, journal_dir: Path = MJ.JOURNAL_DIR, out: Path = FILE,
-           inputs: Path = INPUTS, asker=ask) -> dict:
-    """오늘(d) 판단 한 줄. {'skip': 이유} 또는 {'row': 줄}. 실패는 예외."""
+           inputs: Path = INPUTS, asker=ask, question: str = QUESTION, cols: list[str] = COLS, tag: str = "") -> dict:
+    """오늘(d) 판단 한 줄. {'skip': 이유} 또는 {'row': 줄}. 실패는 예외.
+    question·cols·tag 는 N2(12-03)가 자기 질문·열·파일 꼬리(inputs/<날짜>{tag}.txt)를 넣는 자리 — 기본값이면 N1 그대로.
+    '오늘만 · 하루 한 번 · 거래일만' 규칙은 N1·N2 가 이 한 곳을 같이 쓴다."""
     today = now.strftime("%Y-%m-%d")
     day = day or today
     if day != today:
@@ -208,18 +220,18 @@ def record(now: datetime, day: str | None = None, journal_dir: Path = MJ.JOURNAL
         return {"skip": f"{day} 시장 일지 close 가 없다"}
     if not is_trading_day(rec):
         return {"skip": f"{day} 휴장(잠정 수급 없음)"}
-    prompt, n = build_prompt(day, rec)
+    prompt, n = build_prompt(day, rec, question)
     sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
     inputs.mkdir(parents=True, exist_ok=True)
-    AIO.write_text(inputs / f"{day}.txt", prompt)
+    AIO.write_text(inputs / f"{day}{tag}.txt", prompt)
     a = dict(asker(prompt))
     raw = a.pop("_raw", None)
     if raw:
-        AIO.write_text(inputs / f"{day}.answer.json", raw)
+        AIO.write_text(inputs / f"{day}{tag}.answer.json", raw)
     row = {"date": day, "asked_at": now.strftime("%Y-%m-%dT%H:%M:%S"), "model": MODEL, "n_titles": n,
            "input_sha256": sha, **a}
-    rows = sorted(rows + [{k: row.get(k, "") for k in COLS}], key=lambda r: r["date"])
-    AIO.write_csv(out, COLS, rows, keep_bak=True)
+    rows = sorted(rows + [{k: row.get(k, "") for k in cols}], key=lambda r: r["date"])
+    AIO.write_csv(out, cols, rows, keep_bak=True)
     return {"row": row}
 
 

@@ -34,6 +34,7 @@
 | 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
 | 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~) |
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
+| 매일 18:30 | `MarketBreadth` → `market_breadth.cmd` | **12-03~** 코스피 상승·하락 종목 수(거래소 날짜별 전 종목 시세 · pykrx · `.env` `KRX_ID`·`KRX_PW` 운용자 가입) → `data/market_breadth/kospi.csv`. 처음엔 2001~ 채우기(6,387일, 이어 받기), 그 뒤 하루 1행. 연속 3번 실패면 「⚠️ [폭]」. 폭 추력(아이디어 21) 자료 — **선언 전엔 신호를 계산하지 않는다**. 다시 만들기 `scripts/register_market_breadth.ps1` |
 
 비활성: `TrendPaperDaily` · `TrendJournalNotion` · **`TrendForeignFlowDaily`(11-18 — 종목별 외인 ka10008, 종료한 추세추종 검증용.
 12-01 운용자 "의미가 있는게 있나? 없으면 닫아줘" → 쓰는 곳 없음 확인, 다시 켜지 않는다 — ka10008 보유 변화는 2027-01 뒤 빈 날이
@@ -243,10 +244,11 @@
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
 - **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `collect_i3_minutes.py` ·
-  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `i3_notion_sync.py` + `i3_notion_task.md` ·
+  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
+  `league_similarity.py`(리그 멤버 설계 닮음 — 긴 과거 상관, 읽기만) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·
-  `trend_watchdog.cmd` · `theme_snapshot.cmd`.
+  `trend_watchdog.cmd` · `theme_snapshot.cmd` · `market_breadth.cmd`.
 - **데이터**: `data/i3/`(state·events·fills·shadow) · `data/bar_archive/`(일봉 보관 — 지우지 않는다, `.bak` 있음) · `data/llm_news/` · `data/aggr/` ·
   `data/market_journal/` · `data/market_flows/` · `data/minute/` · `data/kiwoom_net/` ·
   `docs_cache/lab/`(연구 캐시 — 커밋하지 않는다).
@@ -263,6 +265,7 @@
 - 테스트 `python -m pytest tests/ -q`(약 900개, 1분 남짓 — 실데이터 캐시가 없으면 일부 건너뜀).
 - `.env`: `KIWOOM_APP_KEY`·`KIWOOM_APP_SECRET`·`KIWOOM_ACCOUNT_NO`(필수) · `KIWOOM_PRODUCTION_MODE`(실거래 키 + true 만, 모의 키면 false) ·
   `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID`(+ `TELEGRAM_CRITICAL_CHAT_ID`) · `I3_DRY_RUN`·`I3_HALT` · `HEARTBEAT_TRADE_URL`·`HEARTBEAT_DECIDE_URL` · `NAVER_CLIENT_ID/SECRET` · `DART_API_KEY` ·
+  `KRX_ID`·`KRX_PW`(12-03, 거래소 정보데이터시스템 — `market_breadth`) ·
   `TREND_WATCHDOG_DAEMON=off`.
 
 ## 스킬 자동 활성화

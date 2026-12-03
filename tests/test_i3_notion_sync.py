@@ -156,7 +156,7 @@ def test_aggr_names_have_no_bare_abbreviation():
     for n in AS.MEMBERS:
         assert n in N.AGGR_DISPLAY, f"{n}: 공격형 표시 풀네임 없음 — AGGR_DISPLAY 에 추가"
         assert N.AGGR_DISPLAY[n].endswith(f"({n})"), N.AGGR_DISPLAY[n]
-    assert set(N.AGGR_DISPLAY) == set(AS.MEMBERS)
+    assert set(N.AGGR_DISPLAY) == set(AS.ALL_MEMBERS)      # 뺀 멤버(12-03 RETIRED)도 옛 기록 표시용으로 남긴다
     import i3_shadow as S
     assert N.AGGR_DISPLAY is AS.DISPLAY and N.DISPLAY is S.DISPLAY      # 정본은 멤버 정의 옆 한 곳(11-12 리팩터링)
     assert N.TRACK == "방어형 ETF 자동매매(I3)" and N.MARK == "🛡️ 방어형 ETF 자동매매(I3)"   # 조회 키는 그대로
@@ -219,14 +219,15 @@ def test_prep_reads_real_writers(tmp_path):
     MJ.save_section("2026-10-23", "morning", {"overseas": {}}, jd)          # 아침만 있는 날은 행 없음
     import aggr_shadow as AS                         # 공격형 리그도 실제 writer(append_history) → prep
     ad = tmp_path / "aggr"
-    AS.append_history({"date": "2026-10-22", "orb-b1_nav": 510000, "fear-k2_nav": 300000}, ad / AS.HISTORY_FILE.name)
-    (ad / AS.SHADOW_FILE.name).write_text(json.dumps({"stopped": {"FEAR-K2": "2026-10-22"}}), encoding="utf-8")
+    # (12-03 FEAR-K2 를 뺐다 — 새 파일엔 그 열이 없으므로 정지선 표시는 남아 있는 K1 로 본다. 옛 열 보존은 test_aggr_shadow)
+    AS.append_history({"date": "2026-10-22", "orb-b1_nav": 510000, "fear-k1_nav": 300000}, ad / AS.HISTORY_FILE.name)
+    (ad / AS.SHADOW_FILE.name).write_text(json.dumps({"stopped": {"FEAR-K1": "2026-10-22"}}), encoding="utf-8")
     out = tmp_path / "out.json"
     p = N.prep(datetime(2026, 10, 23, 16, 30), data_dir=tmp_path, out=out, journal_dir=jd, aggr_dir=ad)
     assert json.loads(out.read_text(encoding="utf-8")) == p
     assert p["daily"][0]["일자"] == "2026-10-22" and p["daily"][0]["리그"].endswith("· 실계좌 +0.00%")
     assert p["daily"][0]["공격형 리그"].startswith("시가 범위 돌파 KODEX200(ORB-B1) +2.00% · ")
-    assert "(FEAR-K2) -40.00% ⛔ 정지선" in p["daily"][0]["공격형 리그"]
+    assert "(FEAR-K1) -40.00% ⛔ 정지선" in p["daily"][0]["공격형 리그"]
     assert p["trades"][0]["체결수량"] == 34 and p["months"][0]["key"] == "2026-10"
     assert [r["일자"] for r in p["journal"]] == ["2026-10-22"] and p["journal"][0]["외국인 순매수(억원)"] == -100.0
     assert "결과:" not in N.prep_summary(p) and "시장 일지 1행" in N.prep_summary(p)

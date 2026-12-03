@@ -132,6 +132,27 @@ def test_duplicates_are_only_suspected_never_retired():
     assert st["reviews"]["2027-03"]["duplicate_suspects"][0][:2] == ["R6", "I3"]
 
 
+def test_operator_retired_enter_league_status_once_and_stop_running():
+    """★ 12-03 운용자 결정 탈락 4명 — 결정일 이후 첫 실행에 league_status.retired 로(알림 1번), 다음 날은 조용히,
+    결정일 전 날짜엔 넣지 않는다. 넣은 뒤 govern 은 그들을 다시 다루지 않고, main_async 는 돌리지 않는다."""
+    assert set(S.OPERATOR_RETIRED) == {"X10a", "R6", "V7a", "R1"}
+    assert S.CHAMPION not in S.OPERATOR_RETIRED and {"I1a", "T6c"} & set(S.OPERATOR_RETIRED) == set()   # 짝의 남는 쪽
+    assert all(name in {m.name for m in S.MEMBERS} for name in S.OPERATOR_RETIRED)                     # 정의는 남긴다(기록 해석)
+    old = {"retired": {}, "errors": {"R1": 0}, "last_review": "2026-12-01"}
+    st, msgs = S.apply_operator_retired(old, "2026-12-04")
+    assert set(st["retired"]) == set(S.OPERATOR_RETIRED) and len(msgs) == 4 and all("🚪" in t and not c for t, c in msgs)
+    assert st["retired"]["R1"]["decided"] == "2026-12-03" and "I1a" in st["retired"]["R1"]["reason"]
+    assert old["retired"] == {}                                                       # 입력은 건드리지 않는다
+    assert S.apply_operator_retired(st, "2026-12-05") == (st, [])
+    assert S.apply_operator_retired({}, "2026-12-02") == ({"retired": {}}, [])
+    same = [100 + (i % 3) for i in range(80)]                                        # 남은 멤버와 똑같이 움직여도
+    res = {"I3": _res(same), "B": _res(same)}
+    members = (_m("I3"), _m("R6"), _m("B"))
+    st2, msgs2 = S.govern(st, res, members, "2027-03-02", [])
+    assert st2["retired"]["R6"] == st["retired"]["R6"] and st2["reviews"]["2027-03"]["active"] == 2
+    assert not any("R6" in t for t, _ in msgs2)
+
+
 def test_promotion_needs_two_consecutive_monthly_reviews():
     n = S.PROMO_MIN_DAYS + 5
     champ = {"curve": _curve_from(0, [100 + i * 0.01 for i in range(n)]), "w_hist": {}}

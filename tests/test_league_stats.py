@@ -152,4 +152,14 @@ def test_aggr_verdict_kept_and_real_money_gated_from_january():
     r = A.with_stat(dict(rec, verdict=dict(rec["verdict"])), curve2, cash2, "2027-01-26")
     assert r["stat"]["pass"] and r["verdict"]["real_money_ok"] is True
     r = A.with_stat({"verdict": {"judged": False, "why": "기록 20/60"}}, curve, cash, "2027-01-26")
-    assert "real_money_ok" not in r["verdict"] and r["stat"]["n_tests"] == len(A.MEMBERS)
+    assert "real_money_ok" not in r["verdict"] and r["stat"]["n_tests"] == len(A.ALL_MEMBERS)   # 뺀 멤버도 센다(12-03)
+
+
+def test_n_challengers_keeps_counting_operator_retired():
+    """★ 12-03 운용자 결정으로 뺀 멤버는 S1 의 N 에 계속 센다 — 규칙 밖으로 빼서 남은 멤버의 통과선이 낮아지지 않게."""
+    names = ("I3", "A", "R1", "X10a")
+    members = tuple(SH.Member(n, "시험", "2027-01-01", "시험", "", (), lambda *a: {}) for n in names)
+    res = {"I3": {"curve": []}, "A": {"curve": []}}                         # 뺀 둘은 돌지 않아 결과 없음
+    assert {"R1", "X10a"} <= set(SH.OPERATOR_RETIRED)
+    assert SH.n_challengers(members, {"R1": {}, "X10a": {}}, res) == 3
+    assert SH.n_challengers(members, {"A": {}, "R1": {}, "X10a": {}}, res) == 2   # 규칙 탈락(A)은 빠진다

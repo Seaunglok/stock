@@ -42,10 +42,42 @@ def test_declared_constants_reuse_downside_defaults():
     assert F.LONGS == {"1": "069500", "2": "122630"} and F.CASH == "488770"
     assert (F.ANCHOR, F.F_EQUITY, F.F_JUDGE_DAYS, F.F_MIN_HELD, F.F_MAX_MDD_PCT) == \
         ("2026-10-28", 500_000.0, 60, 20, 30.0)
-    assert S.MEMBERS == ("ORB-B1", "ORB-B2", "ORB-B3") + F.MEMBERS + \
+    assert S.ALL_MEMBERS == ("ORB-B1", "ORB-B2", "ORB-B3") + F.MEMBERS + \
         ("HH1", "FLOW-S1", "LLM-N1", "LLM-N2", "CLOSE-H2", "CLOSE-H3", "CLOSE-H4", "CLOSE-H5", "SCAN-S1", "SCAN-S2",
          "THEME-S", "THEME-N") \
         and S.STOP_PCT == 30.0
+    assert set(S.RETIRED) == {"ORB-B2", "ORB-B3", "FEAR-K2"}                       # 12-03 운용자 결정
+    assert S.MEMBERS == tuple(n for n in S.ALL_MEMBERS if n not in S.RETIRED) and len(S.MEMBERS) == 18
+
+
+def test_retired_members_do_not_run_and_old_history_is_kept(tmp_path, monkeypatch):
+    """★ 12-03 뺀 멤버: run_members 가 돌리지 않고, history.csv 의 옛 열·값은 남는다(writer → reader),
+    알림은 처음 빠진 날 한 번만. S2 통과선의 멤버 수는 뺀 멤버까지 센다."""
+    import csv
+    p = tmp_path / "history.csv"
+    old = {"date": "2026-12-03", "orb-b2_nav": "458000", "fear-k2_nav": "408000", "orb-b1_nav": "460000"}
+    with p.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(old))
+        w.writeheader()
+        w.writerow(old)
+    S.append_history({"date": "2026-12-04", "orb-b1_nav": 461000}, p)
+    rows = list(csv.DictReader(p.open(encoding="utf-8")))
+    assert rows[0]["orb-b2_nav"] == "458000" and rows[0]["fear-k2_nav"] == "408000"      # 옛 기록 그대로
+    assert rows[1]["orb-b2_nav"] == "" and rows[1]["orb-b1_nav"] == "461000"
+    calls = []
+    monkeypatch.setattr(S, "orb_run", lambda v, *a, **k: calls.append(v) or (_ for _ in ()).throw(RuntimeError("x")))
+    monkeypatch.setattr(S.F, "run", lambda px, sig, lv, *a, **k: calls.append(sig + lv) or (_ for _ in ()).throw(RuntimeError("x")))
+    out = S.run_members({S.F.BASE: {}}, "2026-12-04")
+    assert calls[:1] == ["B1"] and "B2" not in calls and "B3" not in calls and "K2" not in calls and "K1" in calls
+    assert not set(S.RETIRED) & set(out)
+    got, msgs = S.retire_notes({}, "2026-12-04")
+    assert set(got) == set(S.RETIRED) and len(msgs) == 3 and all("🚪" in m for m in msgs)
+    assert S.retire_notes(got, "2026-12-05") == (got, [])                            # 다음 날은 조용히
+    assert S.retire_notes({}, "2026-12-02") == ({}, [])                              # 결정일 전 날짜엔 안 뺀다
+    seen = {}
+    monkeypatch.setattr(S.S, "edge_stat", lambda xs, n: seen.setdefault("n", n) or {"pass": False, "why": ""})
+    S.with_stat({}, [("a", 1.0), ("b", 1.0)], {}, "2026-12-04")
+    assert seen["n"] == len(S.ALL_MEMBERS) == 21
 
 
 def test_fear_p_declaration():
@@ -85,7 +117,7 @@ def test_fear_p_runs_from_its_own_anchor():
 
 
 def test_decide_task_order_unchanged_by_new_members():
-    assert "ORB-B3" in S.MEMBERS and {"FEAR-P1", "FEAR-P2"} <= set(S.MEMBERS)
+    assert "ORB-B3" in S.ALL_MEMBERS and {"FEAR-P1", "FEAR-P2"} <= set(S.MEMBERS)    # B3 는 12-03 뺌(RETIRED)
 
 
 def test_fear_buys_next_open_and_exits_when_fear_ends():

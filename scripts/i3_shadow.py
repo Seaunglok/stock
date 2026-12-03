@@ -71,6 +71,18 @@ MAX_NEW_PER_MONTH = 3            # 월 신규 등록 상한(창립 멤버 2026-1
 INTAKE_EXCEPTIONS = {            # 월 상한 밖으로 들어온 멤버 — 운용자 결정만(규칙 변경이 아니라 건별 예외로 남긴다)
     "T6c": "운용자 예외(10-23): '6세대는 다음주에 바로 추가하자' — 10월 상한(저베타·퀄리티·D5a) 밖, 10-26 등록",
 }
+# 운용자 결정 탈락(12-03 "비슷하거나 성적이 안좋은 애들은 떨어트리고") — 규칙 밖 건별 결정. govern 의 탈락과 같은 길
+# (league_status.retired)로 들어간다: 기록 보관 · 그날부터 돌리지 않음 · 같은 설정 재입장 없음. 근거는 성적이 아니라 **설계 닮음**:
+# 2016-01~2026-12 를 멤버 규칙 그대로 다시 돌린 일간 수익 상관 ≥ DUP_CORR(리그의 중복 기준) — 최근 기록은 I3 계보가 모두 현금이라
+# 상관 1.0 이어서 못 쓴다. 남기는 쪽 = 챔피언 · 먼저 등록 · 같은 날이면 이름순(duplicates() 와 같은 순서).
+# 승격 통계 조건(S1)의 '함께 잰 도전자 수'에는 계속 센다(뺐다고 남은 멤버의 통과선이 낮아지지 않게).
+OPERATOR_RETIRED = {
+    "X10a": ("2026-12-03", "운용자 결정(12-03) 설계 닮은꼴 — 2016~ 일간 수익 상관 0.989 · 같은 비중인 날 98.9% vs I3(챔피언)"),
+    "R6": ("2026-12-03", "운용자 결정(12-03) 설계 닮은꼴 — 2016~ 일간 수익 상관 0.990 · 같은 비중인 날 91.1% vs I3(챔피언)"),
+    "V7a": ("2026-12-03", "운용자 결정(12-03) 설계 닮은꼴 — 2016~ 일간 수익 상관 0.987 · 같은 비중인 날 91.6% vs T6c(먼저 등록)"),
+    "R1": ("2026-12-03", "운용자 결정(12-03) 설계 닮은꼴 — 2016~ 일간 수익 상관 0.990 · 같은 비중인 날 77.8% vs I1a"
+                         "(같은 날 등록 → 이름순으로 I1a 남김)"),
+}
 FOUNDING_DATE = "2026-10-22"
 CHAMPION_ALERT_MDD = 20.0        # 챔피언 실계좌 낙폭이 넘으면 긴급 점검(자동 교체 없음)
 CHAMPION_ALERT_YEAR = -10.0      # 챔피언 실계좌 올해 수익이 이 아래면 긴급 점검
@@ -577,9 +589,24 @@ def promotion(champ: dict, chal: dict, since: str, n_tests: int | None = None) -
 
 
 def n_challengers(members, retired, res: dict) -> int:
-    """그 점검에서 함께 재는 도전자 수(통계 조건의 N) — 챔피언·탈락·기록 없는 멤버 제외, 최소 1."""
-    return max(1, sum(1 for m in members if m.name != CHAMPION and m.name not in retired
-                      and "curve" in res.get(m.name, {})))
+    """그 점검에서 함께 재는 도전자 수(통계 조건의 N) — 챔피언·탈락·기록 없는 멤버 제외, 최소 1.
+    운용자 결정으로 뺀 멤버(OPERATOR_RETIRED)는 계속 센다 — 규칙 밖으로 뺀 것이 남은 멤버의 통과선을 낮추지 않게(12-03)."""
+    return max(1, sum(1 for m in members if m.name != CHAMPION
+                      and (m.name in OPERATOR_RETIRED
+                           or (m.name not in retired and "curve" in res.get(m.name, {})))))
+
+
+def apply_operator_retired(status: dict, upto: str) -> tuple[dict, list[tuple[str, bool]]]:
+    """OPERATOR_RETIRED 중 결정일이 upto 이하이고 아직 탈락 목록에 없는 멤버를 넣는다 → (새 status, 처음 넣은 날의 알림).
+    리그를 돌리기 **전에** 부른다 — 그날부터 그 멤버는 돌리지 않는다."""
+    st = json.loads(json.dumps(status or {}))
+    st.setdefault("retired", {})
+    msgs = []
+    for name, (decided, why) in OPERATOR_RETIRED.items():
+        if decided <= upto and name not in st["retired"]:
+            st["retired"][name] = {"date": upto, "decided": decided, "reason": why}
+            msgs.append((f"🚪 [I3 리그] {name} 탈락 — {why} (기록은 보관, 같은 설정 재입장 없음)", False))
+    return st, msgs
 
 
 # ── 리그 운영: 탈락·승격 연속·중복·챔피언 점검 (순수 함수 — 테스트로 일부러 깨뜨린다) ─────────────
@@ -858,6 +885,8 @@ async def main_async(now: datetime) -> int:
     if cost_msgs is None:
         return 1
     status = json.loads(STATUS_FILE.read_text(encoding="utf-8")) if STATUS_FILE.exists() else {}
+    status, op_msgs = apply_operator_retired(status, upto)          # 12-03 운용자 결정 — 돌리기 전에
+    cost_msgs = cost_msgs + op_msgs
     retired = set((status.get("retired") or {}).keys())
     res = run_league(data, start, equity, upto, tuple(m for m in MEMBERS if m.name not in retired))
     champ = res[CHAMPION]

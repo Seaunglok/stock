@@ -16,6 +16,8 @@ I3 리그(i3_shadow)와 따로 둔다 — I3 리그는 입장 조건(E1~E3)·정
         lab_close_fwd, 12-01~ — 운용자 11-30 "넣어줘" → "조건이 더 붙어야지") · CLOSE-H3·H4·H5 (H2 + 문헌 조건 하나씩:
         거래량 많은 날 · 직전 30분 같은 방향 · 추세일 — 운용자 11-30 "논문이나 투자 대가들의 책들에서 나오는 조건") — 앞으로만.
         조건 없는 CLOSE-H1 은 11-30 저녁 기록 0일에 뺐다(운용자 "H1은 빼줘").
+        **12-03 뺌(RETIRED, 운용자 "비슷하거나 성적이 안좋은 애들은 떨어트리고")**: ORB-B2·B3(B1 의 레버리지판, 상관 0.97·0.99,
+        같은 구조 결함 — B1 이 대표) · FEAR-K2(11-06 정지선 넘음, K1 의 2배판). 기록은 history.csv 에 그대로.
         SCAN-S1 · SCAN-S2 (단타 대상 ETF 스캐너 — 비과세 국내 14 ETF 중 그날 첫 5분 상대 거래량 1위의 5분 고가 돌파, 손절만 다름:
         S1 ATR 10%(논문 그대로) · S2 범위 저가, lab_scan_fwd, 12-01 선언 — 운용자 "만들어줘") — 14 종목 분봉이 모인 날부터 앞으로만.
         THEME-S · THEME-N (주도 테마 대장주 10시 매수 — 대왕개미 홍인기 영상 규칙: 거래대금 상위 +4% 종목이 한 테마로 몰린 날 그
@@ -70,9 +72,20 @@ EXCEPTIONS = {   # 입장 조건 밖으로 들어온 멤버 — 운용자 결정
     "HH1": "운용자 예외(10-29): '넣어줘' — 3세대 P2(연 16.5% < 21.75%)·P3·P5 미달. 연수익÷MDD 0.85~1.13 · "
            "P4(롤링 3년 > 0) 첫 통과라 앞으로의 기록으로 본다. 1998~ 장기 MDD 26.4%·3년 최악 −24.6% 를 알고 넣음",
 }
-MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME, LW.NAME_N2)
-           + tuple(n for n, _ in CW.VARIANTS)
-           + tuple(n for n, _ in SC.VARIANTS) + tuple(n for n, _ in TH.VARIANTS))
+ALL_MEMBERS = (tuple(f"ORB-{v}" for v in B.VARIANTS) + F.MEMBERS + ("HH1", FW.NAME, LW.NAME, LW.NAME_N2)
+               + tuple(n for n, _ in CW.VARIANTS)
+               + tuple(n for n, _ in SC.VARIANTS) + tuple(n for n, _ in TH.VARIANTS))
+# 운용자 결정으로 뺀 멤버(12-03 "비슷하거나 성적이 안좋은 애들은 떨어트리고") — 그날부터 돌리지 않는다. history.csv 의 옛 열·기록은
+# 그대로 둔다(append_history 는 있던 열을 지우지 않는다). 각 lab 선언(VARIANTS·MEMBERS)은 고치지 않는다 — 선언은 선언대로 남긴다.
+# S2 통과선(멤버 수 본페로니)은 뺀 멤버까지 센다(ALL_MEMBERS) — 규칙 밖으로 뺀 것이 남은 멤버의 통과선을 낮추지 않게.
+RETIRED = {
+    "ORB-B2": ("2026-12-03", "ORB-B1 의 레버리지판 — 일간 수익 상관 0.97, 같은 구조 결함(손절폭 0.68% < 하루 폭 4.2% · "
+                             "손실의 60% 가 비용). B1(논문 원 규칙)이 01-25 판정까지 대표"),
+    "ORB-B3": ("2026-12-03", "ORB-B2 와 일간 수익 상관 0.99(B1 0.97) — 같은 구조 결함, B1 이 대표"),
+    "FEAR-K2": ("2026-12-03", "11-06 정지선(그림자 최대 낙폭 30%)을 넘어 실전 후보 자격 상실(최대 낙폭 40.8%) · "
+                              "FEAR-K1 의 2배판(일간 수익 상관 0.999)"),
+}
+MEMBERS = tuple(n for n in ALL_MEMBERS if n not in RETIRED)
 # Notion 표시 이름(「풀네임(줄임말)」) — 멤버를 늘리면 여기 함께(테스트가 빠짐을 잡는다) + Notion 공격형 리그 멤버DB 1행.
 # 11-12 리팩터링: 전엔 i3_notion_sync.AGGR_DISPLAY 에 따로 있었다(지금은 그 이름이 이것을 가리킨다).
 DISPLAY = {
@@ -172,7 +185,7 @@ def excess_rets(curve: list[tuple[str, float]], cash: dict[str, dict]) -> list[f
 def with_stat(rec: dict, curve: list[tuple[str, float]], cash: dict[str, dict], upto: str) -> dict:
     """㉔ S2 — 초과 수익의 확률적 샤프 z(공격형 멤버 수로 본페로니)를 붙이고, 판정이 났으면 '실계좌 재검토 자격'을 적는다.
     판정(verdict) 자체는 각 lab 선언 그대로 둔다."""
-    st = S.edge_stat(excess_rets(curve, cash), len(MEMBERS))
+    st = S.edge_stat(excess_rets(curve, cash), len(ALL_MEMBERS))      # 뺀 멤버도 센다(12-03 RETIRED)
     rec["stat"] = st
     v = rec.get("verdict") or {}
     if v.get("judged"):
@@ -188,6 +201,8 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
     out: dict[str, dict] = {}
     for v in B.VARIANTS:
         name = f"ORB-{v}"
+        if name in RETIRED:
+            continue
         try:
             r = orb_run(v, dates, upto, equity, replay)
             last = r["last"]
@@ -201,6 +216,8 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
         except Exception as e:      # noqa: BLE001 — 한 멤버 실패가 리그 전체를 멈추지 않게
             out[name] = {"error": f"{type(e).__name__}: {e}"}
     for name in F.MEMBERS:
+        if name in RETIRED:
+            continue
         sig, lv = name[-2], name[-1]
         try:
             r = F.run(px, sig, lv, upto, F.ANCHORS[sig], equity)
@@ -298,6 +315,17 @@ def stop_alerts(models: dict, stopped: dict, upto: str) -> tuple[dict, list[str]
     return stopped, msgs
 
 
+def retire_notes(prev: dict, upto: str) -> tuple[dict, list[str]]:
+    """RETIRED 를 shadow.json 에 남기고(언제 뺐나), 처음 빠진 날만 한 줄 알린다(매일 반복하지 않는다)."""
+    out = dict(prev)
+    msgs = []
+    for n, (decided, why) in RETIRED.items():
+        if decided <= upto and n not in out:
+            out[n] = {"date": upto, "decided": decided, "reason": why}
+            msgs.append(f"🚪 [공격형 리그] {n} 뺌 — 운용자 결정({decided}): {why} (기록은 history.csv 에 보관)")
+    return out, msgs
+
+
 def summary_line(rec: dict) -> str:
     rows = [(n, v) for n, v in rec["models"].items() if "ret" in v]
     rows.sort(key=lambda x: -x[1]["ret"])
@@ -383,8 +411,10 @@ async def main_async(now: datetime) -> int:
     prev = json.loads(SHADOW_FILE.read_text(encoding="utf-8")) if SHADOW_FILE.exists() else {}
     models = run_members(px, upto)
     stopped, msgs = stop_alerts(models, prev.get("stopped") or {}, upto)
+    retired, gone_msgs = retire_notes(prev.get("retired") or {}, upto)
+    msgs = gone_msgs + msgs
     rec = {"asof": upto, "start": B.B_START, "equity": round(EQUITY), "gauges": F.gauges(px, upto),
-           "models": models, "stopped": stopped,
+           "models": models, "stopped": stopped, "retired": retired,
            "audit": {c: (None if x is None else round(x, 6)) for c, x in audit.items()},
            "audit_ok": not bad and not gaps, "audit_gaps": gaps}
     AIO.write_text(SHADOW_FILE, json.dumps(rec, ensure_ascii=False, indent=2))

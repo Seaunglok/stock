@@ -80,6 +80,8 @@ TRIALS: list[tuple[str, str, int, str]] = [
      "scripts/lab_gen12.py"),
     ("2026-12-04", "좁은 날 돌파 NR7-B1(Crabel 1990 NR7 다음 날만 변동성 돌파 k 0.5 · 하룻밤, 공격형, 아이디어 장부 23번)", 1,
      "scripts/lab_nr7.py"),
+    ("2026-12-04", "계열 혼합 MIX-F(리그 멤버를 설계 계열마다 같은 비중 · 매달 재조정, 리그 앞으로만 — 운용자 '장점을 섞어서')", 1,
+     "scripts/lab_mix.py"),
 ]
 
 

@@ -78,6 +78,8 @@ TRIALS: list[tuple[str, str, int, str]] = [
      "scripts/lab_llm_fwd.py#N2"),
     ("2026-12-04", "12세대 B12a 폭 추력 재진입(Zweig 1986 원문 숫자 — 120일선 또는 폭 추력, 아이디어 장부 21번)", 1,
      "scripts/lab_gen12.py"),
+    ("2026-12-04", "좁은 날 돌파 NR7-B1(Crabel 1990 NR7 다음 날만 변동성 돌파 k 0.5 · 하룻밤, 공격형, 아이디어 장부 23번)", 1,
+     "scripts/lab_nr7.py"),
 ]
 
 

@@ -81,6 +81,7 @@ def i3x(bars: dict, kospi: dict, asset: str, cash: str | None, m: float, lookbac
         vol_short: int | None = None, vol_long: int = 252, m_min: float = 0.0,
         brake_off_high: int | None = None, brake_off_ma: int | None = None,
         reentry_flow: str | None = None, flows: dict | None = None, flow_n: int = 20, flow_lag: int = 1,
+        reentry_breadth: dict[str, bool] | None = None,
         x_pct: float = 10, n: int = 20, regime_ma: int = I.I1_REGIME_MA,
         floor_dd: float = H.I3_FLOOR_DD, band: float = H.I3_BAND):
     """I3 일반형 — reset: none(I3) · always(R1) · once(직전 리셋 후 lookback 일 지나야 리셋).
@@ -96,6 +97,8 @@ def i3x(bars: dict, kospi: dict, asset: str, cash: str | None, m: float, lookbac
     억원}(check=='ok' 줄만). 수급 확인 = d 의 flow_lag 거래일 전까지 flow_n 거래일 합 > 0(확정치는 다음 날 아침에 나오므로
     15:50 판단엔 전날까지만). 'and' = 120일선 **그리고** 수급, 'or' = 120일선 **또는** 수급. 창 안에 자료가 하나라도 없으면
     (2010 전·빠진 날) 그날은 I3 확인(120일선) 그대로.
+    reentry_breadth(12세대): {날짜: 폭 추력 확인} — 재진입의 시장 확인을 '위 확인 **또는** 그날 폭 추력 확인'으로 넓힌다
+    (`lab_gen12.confirm_days` 가 만든다. 없는 날은 False — I3 확인 그대로).
     엔진 나머지는 lab_dd_control.reentry_confirmed 와 같다."""
     if reentry_flow not in (None, "and", "or"):
         raise ValueError(f"reentry_flow 는 None·'and'·'or' — {reentry_flow!r}")
@@ -126,7 +129,7 @@ def i3x(bars: dict, kospi: dict, asset: str, cash: str | None, m: float, lookbac
             return None
         return sum(vals) > 0
 
-    def reentry_ok(d: str) -> bool:
+    def reentry_market(d: str) -> bool:
         r = regime_up(d)
         if reentry_flow is None:
             return r
@@ -134,6 +137,11 @@ def i3x(bars: dict, kospi: dict, asset: str, cash: str | None, m: float, lookbac
         if f is None:
             return r
         return (r and f) if reentry_flow == "and" else (r or f)
+
+    def reentry_ok(d: str) -> bool:
+        if reentry_breadth is not None and reentry_breadth.get(d, False):
+            return True
+        return reentry_market(d)
 
     def trend_up(d: str, ma: int, lag: int) -> bool:
         """KOSPI ma 일선이 lag 영업일 전보다 높은가(그날까지의 값만)."""

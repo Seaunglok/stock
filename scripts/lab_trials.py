@@ -76,6 +76,8 @@ TRIALS: list[tuple[str, str, int, str]] = [
      "scripts/llm_news_n2.py"),
     ("2026-12-03", "Claude 뉴스 판단 N2 5일 양방향 LLM-N2(공격형 리그 앞으로만 — LLM-N1 규칙 그대로, 신호만 N2)", 1,
      "scripts/lab_llm_fwd.py#N2"),
+    ("2026-12-04", "12세대 B12a 폭 추력 재진입(Zweig 1986 원문 숫자 — 120일선 또는 폭 추력, 아이디어 장부 21번)", 1,
+     "scripts/lab_gen12.py"),
 ]
 
 

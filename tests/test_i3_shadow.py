@@ -242,7 +242,8 @@ def test_audit_catches_source_mismatch():
 def test_every_member_starts_from_the_same_line(league_data):
     """★ 공정한 경쟁 — 모든 멤버가 실전 시작일에 같은 자산으로 출발하고, 비중은 0~100% 안이다(실데이터)."""
     eq = 3_640_000.0
-    members = tuple(m for m in S.MEMBERS if m.name not in ("추세추종", "저베타", "퀄리티"))   # 종목형은 별도 시험
+    members = tuple(m for m in S.MEMBERS if m.name not in ("추세추종", "저베타", "퀄리티", S.MIX))   # 종목형은 별도 시험
+    #                                                                       MIX-F 는 혼자 돌지 않는다(test_lab_mix)
     res = S.run_league(league_data, START, eq, UPTO, members)
     for m in members:
         r = res[m.name]

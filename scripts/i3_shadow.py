@@ -36,6 +36,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
 
 import atomic_io as AIO  # noqa: E402
 import i3_core as K  # noqa: E402
+import lab_mix as X  # noqa: E402  — 계열 혼합 MIX-F 선언(12-04, 2027-01-04 등록)
 import lab_reentry as R  # noqa: E402
 import league_stats as S  # noqa: E402  — ㉔ 통계 조건(2027-01 점검부터 시행, 그 전엔 보고만)
 import strategy_lab as L  # noqa: E402
@@ -500,6 +501,23 @@ MEMBERS = MEMBERS + (
            "한 시장(반도체 두 종목) 집중을 나누기로. 장기(2001~) MDD 13.5%(I3 28.4%)",
            (K.BASE, "219480", "132030", K.CASH, KOSPI), _run_m11a),
 )
+
+
+MIX = X.NAME                     # "MIX-F" — 다른 멤버의 그날 기록을 합치는 멤버(혼자 돌지 않는다)
+
+
+def _run_mix_alone(data: dict, start: str, equity: float, upto: str) -> dict:
+    raise RuntimeError("MIX-F 는 다른 멤버의 그날 기록을 합친다 — run_league 가 아니라 mix_result 로 계산한다")
+
+
+MEMBERS = MEMBERS + (
+    Member(MIX, "계열 혼합", X.REGISTER_ON,
+           "운용자 결정(12-04): '후보들의 장점을 섞어서 구성하는거는 어때?' → '지금 진행해줘' — lab_mix 선언(bb6ce52), "
+           "과거 판정 없이 앞으로만. 1월 신규 1",
+           "리그 멤버를 설계 계열(family)마다 같은 비중 · 계열 안 같은 비중, 매달 첫 리그 실행일 재조정(옮긴 금액 × 비용). "
+           "리그가 날마다 기록한 멤버 자산을 합친 근사 — 주문·정수 주식수 없음",
+           (), _run_mix_alone),
+)
 # Notion 표시 이름 — 운용자(10-22): "노션에서는 줄임말을 풀네임(줄임말)로". 영문이 들어간 멤버는 여기에 있어야 한다
 # (테스트가 빠짐을 잡는다). 멤버를 등록할 때 MEMBERS 와 같은 자리에서 함께 고친다(11-12 리팩터링 — 전엔 i3_notion_sync 에 있었다).
 DISPLAY = {
@@ -516,6 +534,7 @@ DISPLAY = {
     "V7a": "추세 연동 배수 + 변동성 브레이크(V7a)",
     "X10a": "변동성 비례 이탈폭(X10a)",
     "M11a": "세 시장 나눠 담기 KODEX200·미국 S&P500·금(M11a)",
+    "MIX-F": "계열 혼합(MIX-F)",
 }
 
 
@@ -540,14 +559,92 @@ def audit_gaps(audit: dict[str, float | None]) -> list[str]:
 
 def run_league(data: dict, start: str, equity: float, upto: str,
                members: tuple[Member, ...] = MEMBERS) -> dict[str, dict]:
-    """멤버별 결과. 실패한 멤버는 {'error': ...} 로 남기고 나머지는 계속한다."""
+    """멤버별 결과. 실패한 멤버는 {'error': ...} 로 남기고 나머지는 계속한다.
+    MIX-F 는 여기서 돌리지 않는다 — 다른 멤버의 그날 기록이 나온 뒤 main_async 가 mix_result 로 계산한다."""
     out = {}
     for m in members:
+        if m.name == MIX:
+            continue
         try:
             out[m.name] = m.run(data, start, equity, upto)
         except Exception as e:                     # 리그는 기록용 — 한 멤버 실패가 전체를 막지 않는다
             out[m.name] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     return out
+
+
+def pending(m: Member, upto: str) -> bool:
+    """등록일 전이라 아직 계산·기록·운영 규칙이 모두 없는 멤버 — 앞으로만 기록하는 MIX-F(등록 2027-01-04)만.
+    (다른 멤버는 코드에 넣은 날부터 실전 시작일 재생으로 기록하고, 승격·탈락만 등록일부터 본다.)"""
+    return m.name == MIX and upto < m.registered
+
+
+def _num(v) -> float | None:
+    return None if v in ("", None) else float(v)
+
+
+def mix_result(today_row: dict, status: dict, upto: str, path: Path | None = None,
+               members: tuple[Member, ...] | None = None) -> dict:
+    """「MIX-F」(lab_mix 선언 12-04) — 리그가 날마다 기록한 멤버 자산(`shadow_history.csv`, 등록일 이후 행)과 오늘 행을
+    `lab_mix.mix_curve` 그대로 섞는다 → 멤버 결과와 같은 모양 {curve, w_hist, trade_days, nav_hist, w}.
+    선언이 정하지 않은 연결 세부(12-07, 성적을 보기 전 — MIX-F 기록은 아직 하루도 없다):
+      · 자료 = 그날 기록한 값(스냅숏). 다시 재생하지 않으니 지난 값이 바뀌지 않는다(앞으로만). 하루 늦는 멤버(저베타·퀄리티·
+        추세추종)는 그 행에 적힌 값(전 거래일 값) 그대로 — 선언의 '빈 값 → 마지막 값', 그 몫의 수익은 하루 늦게 들어온다.
+      · 출발 = 등록일 이후 첫 행, 출발 자산 = 그 행의 챔피언(I3) 그림자 자산 — 리그 표의 '시작 대비' 숫자를 다른 멤버와 나란히
+        놓기 위해(등록 전 몫은 챔피언과 같다고 본다). 승격·탈락은 등록일 뒤만 보므로 판정과는 무관하다.
+      · 재조정일 d 의 대상 = 등록일 ≤ d · 탈락 전 · 그날까지 기록이 있는 멤버(MIX-F 자신 제외). 규칙 탈락(govern)은 그날 돌고 난 뒤
+        정해지므로 그날까지 대상, 운용자 결정 탈락('decided')은 그날 돌지 않으므로 그 전날까지 — 다음 날 다시 계산해도 같은 답.
+      · 비용 = 옮긴 금액 × (매수 + 매도 편도), 체결일 비용표 '기타'(`strategy_lab.side_cost` — M11a 재조정과 같은 값).
+      · 위험 비중 = Σ 가치 비중 × 멤버 w — w 를 모르는 멤버(종목형 추세추종)는 빼고 아는 멤버끼리 다시 나눈다(다르게 행동한 날 셈에만 쓴다)."""
+    path = path or HISTORY_FILE
+    members = members or MEMBERS
+    me = next(m for m in members if m.name == MIX)
+    others = [m for m in members if m.name != MIX]
+    rows = []
+    if path.exists():
+        with path.open(encoding="utf-8", newline="") as f:
+            rows = [r for r in csv.DictReader(f) if me.registered <= r.get("date", "") < upto]
+    rows.append(dict(today_row, date=upto))
+    ck = f"{slug(CHAMPION)}_nav"
+    while rows and _num(rows[0].get(ck)) is None:            # 챔피언 값이 있는 첫 행부터
+        rows.pop(0)
+    if not rows:
+        raise ValueError("챔피언 기록이 없어 출발 자산을 정할 수 없다")
+    navs: dict[str, dict[str, float]] = {m.name: {} for m in others}
+    ws: dict[str, dict[str, float]] = {m.name: {} for m in others}
+    for r in rows:
+        for m in others:
+            v, w = _num(r.get(f"{slug(m.name)}_nav")), _num(r.get(f"{slug(m.name)}_w"))
+            if v is not None and v > 0:
+                navs[m.name][r["date"]] = v
+            if w is not None:
+                ws[m.name][r["date"]] = w
+    regs = {m.name: m.registered for m in others}
+    retired = (status or {}).get("retired") or {}
+
+    def active(name: str, d: str) -> bool:
+        if regs[name] > d:
+            return False
+        r = retired.get(name)
+        return r is None or d < r["date"] or (d == r["date"] and "decided" not in r)
+
+    def cost(d: str) -> float:
+        return L.side_cost(False, False, d) + L.side_cost(False, True, d)
+
+    days = [r["date"] for r in rows]
+    out = X.mix_curve(navs, {m.name: m.family for m in others}, days, _num(rows[0][ck]), active, cost)
+    w_hist, last_w = {}, {}
+    for d, _, shares in out:
+        for n in ws:
+            if d in ws[n]:
+                last_w[n] = ws[n][d]
+        known = {n: s for n, s in shares.items() if n in last_w}
+        den = sum(known.values())
+        if den > 0:
+            w_hist[d] = sum(s * last_w[n] for n, s in known.items()) / den
+    curve = [(d, round(v)) for d, v, _ in out]
+    rebal = [d for i, d in enumerate(days) if i == 0 or d[:7] != days[i - 1][:7]]
+    return {"curve": curve, "w_hist": w_hist, "trade_days": rebal, "nav_hist": {d: v for d, v, _ in out},
+            "w": w_hist.get(days[-1])}
 
 
 def run_models(base: dict, kospi: dict, cash: dict, start: str, equity: float, upto: str,
@@ -888,7 +985,18 @@ async def main_async(now: datetime) -> int:
     status, op_msgs = apply_operator_retired(status, upto)          # 12-03 운용자 결정 — 돌리기 전에
     cost_msgs = cost_msgs + op_msgs
     retired = set((status.get("retired") or {}).keys())
-    res = run_league(data, start, equity, upto, tuple(m for m in MEMBERS if m.name not in retired))
+    live = tuple(m for m in MEMBERS if m.name not in retired and not pending(m, upto))
+    res = run_league(data, start, equity, upto, live)
+    if any(m.name == MIX for m in live):                          # 다른 멤버의 오늘 값이 나온 뒤에(기록 행과 같은 값)
+        pre = {}
+        for n, r in res.items():
+            if "curve" in r:
+                pre[f"{_slug(n)}_nav"] = r["curve"][-1][1]
+                pre[f"{_slug(n)}_w"] = "" if r["w"] is None else round(r["w"], 4)
+        try:
+            res[MIX] = mix_result(pre, status, upto)
+        except Exception as e:                     # 한 멤버 실패가 리그를 막지 않는다(run_league 와 같다)
+            res[MIX] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     champ = res[CHAMPION]
     live_nav = float(navs[-1][1])
     promo = {}
@@ -897,6 +1005,9 @@ async def main_async(now: datetime) -> int:
     for mb in MEMBERS:
         if mb.name in retired:
             models[mb.name] = {"retired": status["retired"][mb.name], "family": mb.family}
+            continue
+        if pending(mb, upto):
+            models[mb.name] = {"pending": mb.registered, "family": mb.family, "note": mb.note}
             continue
         r = res[mb.name]
         if "error" in r:
@@ -921,7 +1032,7 @@ async def main_async(now: datetime) -> int:
         if "nav" in v:
             row[f"{_slug(n)}_nav"], row[f"{_slug(n)}_w"] = v["nav"], "" if v["w"] is None else v["w"]
     append_history(row)
-    new_status, msgs = govern(status, res, MEMBERS, upto, navs)
+    new_status, msgs = govern(status, res, tuple(m for m in MEMBERS if not pending(m, upto)), upto, navs)
     msgs = cost_msgs + msgs
     AIO.write_text(STATUS_FILE, json.dumps(new_status, ensure_ascii=False, indent=2))
     print(json.dumps(rec, ensure_ascii=False, indent=2))

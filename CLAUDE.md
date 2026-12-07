@@ -236,7 +236,9 @@
   trading-domain 코드를 바꿨으면 8030 재시작 필수.
 - **Notion 자동 기록 실패 `Failed to authenticate: OAuth session expired`**(11-19 첫 발생): 배치가 띄우는 headless `claude` 의 로그인 만료 —
   대화 세션의 Notion 연결과 별개다. 운용자가 터미널에서 `claude` → `/login`. 그 뒤 `scripts\i3_notion.cmd` 재실행 또는 다음 배치가
-  없는 행만 채운다(prep 창이 최근 ~10일).
+  없는 행만 채운다(prep 창이 최근 ~10일). **미리 막기(12-07)**: 로그인은 약 30일마다 끝나고, 끝나기 6일 전부터 `%TEMP%\i3_notion.log` 에
+  "this sign-in ends between …" 경고가 뜬다(Claude 뉴스 판단 N1·N2 도 같은 로그인). 만료 시각은 `claude auth status` 의 `loginExpiresAt`.
+  12-07 운용자 `claude auth login` → **2027-01-06 12:38 만료** — 다음 갱신은 Flow Task(01-04).
 - **토큰 8005**: 클라이언트가 공유 캐시(`%TEMP%/kiwoom_token_cache/`) + 강제 재발급으로 자동복구. 안 되면 `KIWOOM_PRODUCTION_MODE` 와 키 종류
   (실거래/모의) 일치 확인, 캐시 삭제 후 재시도.
 - 로그: `logs/i3/i3_live.log`(판단·매매·키움 조회 경고) · `logs/i3/i3_task.log`(배치 전체) · `%TEMP%\i3_notion.log` ·

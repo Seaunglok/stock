@@ -182,13 +182,7 @@ def _broad_codes() -> list[str]:
     snaps = sorted((_ROOT / "docs_cache").glob("universe_kiwoom_*.json"), reverse=True)
     if not snaps:
         raise RuntimeError("docs_cache/universe_kiwoom_*.json 없음 — scripts/_universe_kiwoom.py 로 생성")
-    raw = json.loads(snaps[0].read_text(encoding="utf-8"))
-    kospi = [s for s in raw if s.get("market") in ("거래소", "KOSPI") and s.get("market_cap", 0) > 0]
-    kospi.sort(key=lambda s: -s["market_cap"])
-    # 우선주도 유니버스에 남긴다 — 백테스트상 기여가 (-)가 아니었고(제외 시 기대값 3.38→3.31%),
-    # 실제 위험은 '보통주+우선주 동시 보유'뿐이다. 그건 진입 시 발행사 중복 가드로 막는다
-    # (trend_follow._buy_one). 후보를 영구히 버리는 것보다 발생 시점에 막는 쪽이 정확하다.
-    kept = [str(s["code"]).zfill(6) for s in kospi[:_BROAD_LIMIT]]
+    kept = top_codes(json.loads(snaps[0].read_text(encoding="utf-8")))
     snap_date = snaps[0].stem.replace("universe_kiwoom_", "")
     try:
         _BROAD_CACHE.write_text(json.dumps(
@@ -198,6 +192,18 @@ def _broad_codes() -> list[str]:
         logger.warning("[UNIVERSE] broad 캐시 기록 실패(무시): %s", e)
     _warn_if_stale(snap_date)
     return kept
+
+
+def top_codes(raw: list[dict], limit: int = _BROAD_LIMIT) -> list[str]:
+    """스냅샷 원자료 → KOSPI 시총 상위 limit 코드(시총 순). `_broad_codes` 와 날짜별 유니버스
+    (`backtest_dynamic.get_dated_universe`, 12-07)가 같은 규칙을 쓰게 한 곳에 둔다.
+
+    우선주도 유니버스에 남긴다 — 백테스트상 기여가 (-)가 아니었고(제외 시 기대값 3.38→3.31%),
+    실제 위험은 '보통주+우선주 동시 보유'뿐이다. 그건 진입 시 발행사 중복 가드로 막는다
+    (trend_follow._buy_one). 후보를 영구히 버리는 것보다 발생 시점에 막는 쪽이 정확하다."""
+    kospi = [s for s in raw if s.get("market") in ("거래소", "KOSPI") and s.get("market_cap", 0) > 0]
+    kospi.sort(key=lambda s: -s["market_cap"])
+    return [str(s["code"]).zfill(6) for s in kospi[:limit]]
 
 
 def _read_broad_cache() -> list[str] | None:
@@ -240,7 +246,8 @@ def _warn_if_stale(snap_date: str) -> None:
         return
     if age > _STALE_DAYS:
         logger.warning("[UNIVERSE] ⚠️ 유니버스 스냅샷이 %d일 경과(%s) — 그 이후 시총 상위로 올라온 "
-                       "종목은 후보가 되지 못합니다. `python scripts/_universe_kiwoom.py` 로 갱신 권장",
+                       "종목은 후보가 되지 못합니다. I3 리그가 매달 받는다(12-07) — 실패 알림을 확인하거나 "
+                       "`python scripts/universe_snapshot.py` 로 갱신",
                        age, snap_date)
 
 

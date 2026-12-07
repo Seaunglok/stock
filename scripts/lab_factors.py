@@ -16,6 +16,8 @@
         다음 날 시가 체결, 남는 돈은 현금(연구 153130 / 리그 머니마켓).
   ⚠️ 유니버스가 '현재' 시총 상위 100 이라 과거 백테스트엔 생존편향이 있다(수치가 부풀려진다 — 추세추종 08-28 사고와 같은
      종류). 리그(앞으로의 데이터)엔 이 편향이 없다. 그래서 백테스트는 참고, 판정은 리그.
+     리그는 12-07 부터 **날짜별 유니버스**(`universe_on`) — 매달 받는 스냅샷을 받은 다음 날부터 쓰고 지난 날짜는 그때 목록
+     그대로(`backtest_dynamic.get_dated_universe`). 연구 `main()` 은 그대로 최신 목록(받은 날이 다른 결과끼리 비교하지 않는다).
   리그 입장: 원 출처 규칙의 롱온리판 + 운용 가능 → 입장(리그 정책 ①). 2026-10-23 등록.
 """
 from __future__ import annotations
@@ -57,16 +59,21 @@ def beta(rs: list[float], rm: list[float]) -> float | None:
     return sum((a - ms) * (b - mm) for a, b in zip(rs, rm)) / len(rs) / vm
 
 
-def bab_target(bars: dict[str, dict], kospi: dict, ends: set[str], n_pick: int = N_PICK, look: int = BETA_LOOK):
-    """월말 저베타 하위 n_pick 동일가중. target(i, d) — 월말이 아니면 None(유지), 첫날은 현금."""
+def bab_target(bars: dict[str, dict], kospi: dict, ends: set[str], n_pick: int = N_PICK, look: int = BETA_LOOK,
+               universe_on=None):
+    """월말 저베타 하위 n_pick 동일가중. target(i, d) — 월말이 아니면 None(유지), 첫날은 현금.
+    universe_on(d) → 그날 고를 수 있는 종목(I3 리그 날짜별 유니버스, 12-07). 없으면 bars 전부(연구)."""
     ser = {c: _series(b) for c, b in bars.items()}
     kc = {d: v["close"] for d, v in kospi.items()}
 
     def t(i, d):
         if d not in ends:
             return {} if i == 0 else None
+        allowed = set(universe_on(d)) if universe_on else None
         betas = {}
         for code, (days, pos, cl) in ser.items():
+            if allowed is not None and code not in allowed:
+                continue
             k = pos.get(d)
             if k is None or k < look:
                 continue
@@ -86,13 +93,14 @@ def bab_target(bars: dict[str, dict], kospi: dict, ends: set[str], n_pick: int =
     return t
 
 
-def quality_scores(bars: dict[str, dict], fund: dict, d: str) -> dict[str, float]:
-    """그날 쓸 수 있는 재무(공시 다음 날부터)로 퀄리티 점수 — 평균(수익성 백분위, 안전성 백분위)."""
+def quality_scores(bars: dict[str, dict], fund: dict, d: str, allowed: set[str] | None = None) -> dict[str, float]:
+    """그날 쓸 수 있는 재무(공시 다음 날부터)로 퀄리티 점수 — 평균(수익성 백분위, 안전성 백분위).
+    allowed 가 있으면 그 종목만으로 점수·백분위를 낸다(I3 리그 날짜별 유니버스, 12-07)."""
     from dart_fundamentals import latest_as_of
     from lab_buffett import pct_rank
     rows = {}
     for code, b in bars.items():
-        if d not in b:
+        if d not in b or (allowed is not None and code not in allowed):
             continue
         f = latest_as_of(fund.get(code, {}), d)
         if not f:
@@ -107,11 +115,11 @@ def quality_scores(bars: dict[str, dict], fund: dict, d: str) -> dict[str, float
     return {c: ((r["roe"][c] + r["opa"][c]) / 2 + r["lev"][c]) / 2 for c in rows}
 
 
-def qmj_target(bars: dict[str, dict], fund: dict, ends: set[str], n_pick: int = N_PICK):
+def qmj_target(bars: dict[str, dict], fund: dict, ends: set[str], n_pick: int = N_PICK, universe_on=None):
     def t(i, d):
         if d not in ends:
             return {} if i == 0 else None
-        sc = quality_scores(bars, fund, d)
+        sc = quality_scores(bars, fund, d, set(universe_on(d)) if universe_on else None)
         if len(sc) < n_pick:
             return {}
         picks = sorted(sc, key=lambda c: (-sc[c], c))[:n_pick]

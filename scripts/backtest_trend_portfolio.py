@@ -37,7 +37,8 @@ sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(Path(__file__).parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from backtest_dynamic import get_broad_universe, get_market_series, get_ohlcv, get_pit_pool  # noqa: E402
+from backtest_dynamic import (dated_on, get_broad_universe, get_dated_universe, get_market_series,  # noqa: E402
+                              get_ohlcv, get_pit_pool)
 from backtest_walkforward import Costs                       # noqa: E402
 from src.mcp_servers.closing_bet_mcp.exit_rules import ratchet_stop  # noqa: E402
 from src.mcp_servers.trend_mcp import costs as COSTS  # noqa: E402  거래비용 단일 소스
@@ -137,7 +138,18 @@ class Result:
 _CACHE: dict = {}
 
 
-def load_ohlcv(start: str, end: str, top_n: int, pit_pool: int = 0, snapshot: str = ""):
+def dated_schedule(top_n: int, since: str) -> list[tuple[str, list[str]]]:
+    """날짜별 유니버스 시간표(`backtest_dynamic.get_dated_universe`) — 한 곳에서 불러 시험이 바꿔 끼울 수 있게."""
+    return get_dated_universe(top_n, since)
+
+
+def _key(start: str, end: str, top_n: int, pit_pool: int, snapshot: str, dated_since: str) -> tuple:
+    """로드 캐시 키 — 날짜별 모드만 한 칸 더(옛 키 모양은 그대로: 시험·보관본이 5칸 키로 끼워 넣는다)."""
+    k = (start, end, top_n, pit_pool, snapshot)
+    return k + (dated_since,) if dated_since else k
+
+
+def load_ohlcv(start: str, end: str, top_n: int, pit_pool: int = 0, snapshot: str = "", dated_since: str = ""):
     """OHLCV 로드(캐시). pit_pool>0 이면 **시점별 유니버스**용 넓은 풀을 받는다.
 
     pit_pool=0 : 현재 스냅샷 시총 상위 top_n 을 과거에 소급(구 동작 — 생존편향).
@@ -145,8 +157,13 @@ def load_ohlcv(start: str, end: str, top_n: int, pit_pool: int = 0, snapshot: st
                  매겨 그날의 상위 top_n 만 쓴다(`day_top`). 2026-10-21: 스냅샷을 바꿔 경계
                  3종목만 교체했는데 워크포워드 MAR 이 0.96→0.66 으로 움직였다 — 소급 유니버스는
                  스냅샷마다 과거 성적이 바뀐다.
+    dated_since='YYYY-MM-DD' : **날짜별 유니버스**(12-07, I3 리그) — dated_since 에 쓰던 스냅샷과 그 뒤 스냅샷들의
+                 상위 top_n 을 합쳐 받는다(앞 스냅샷 순서 먼저). 매일 쓰는 목록은 simulate 가 `dated_on` 으로 고른다 —
+                 새 스냅샷은 받은 다음 날부터, 지난 날짜는 그때 목록 그대로.
     """
-    key = (start, end, top_n, pit_pool, snapshot)
+    if pit_pool and dated_since:
+        raise ValueError("시점별 풀(pit_pool)과 날짜별 유니버스(dated_since)는 같이 쓰지 않는다")
+    key = _key(start, end, top_n, pit_pool, snapshot, dated_since)
     if key in _CACHE:
         return _CACHE[key]
     dates, _mkt_close = get_market_series(start, end)
@@ -154,6 +171,8 @@ def load_ohlcv(start: str, end: str, top_n: int, pit_pool: int = 0, snapshot: st
         pool = get_pit_pool(pit_pool, snapshot)
         codes = [c for c, _ in pool]
         _SHARES[key] = dict(pool)
+    elif dated_since:
+        codes = list(dict.fromkeys(c for _d, cs in dated_schedule(top_n, dated_since) for c in cs))
     else:
         codes = get_broad_universe()[:top_n]
     bars: dict[str, dict] = {}     # code → {date → bar}
@@ -262,7 +281,7 @@ def simulate(start: str, end: str, top_n: int, cfg: TrendConfig, costs: Costs, s
              regime_ma: int = 0, breadth_min: float = 0.0,
              exits: tuple[str, ...] = ("partial", "trail", "ma", "hold"),
              sim_from: str = "", sim_to: str = "",
-             pit_pool: int = 0, snapshot: str = "", cost_fn=None) -> Result:
+             pit_pool: int = 0, snapshot: str = "", cost_fn=None, dated_since: str = "") -> Result:
     """일자별 포트폴리오 시뮬. sector_cap<=0 이면 상한 없음. partial_on=False 면 순수 트레일.
 
     cost_fn(날짜) → (매수 계수, 매도 계수) 또는 None(= costs 그대로). I3 리그 「추세추종」 멤버가 날짜별 비용표를 넘긴다(12-01).
@@ -270,17 +289,22 @@ def simulate(start: str, end: str, top_n: int, cfg: TrendConfig, costs: Costs, s
     hard_stop_pct: 진입가 -X% 하드손절(트레일 floor). 라이브 TREND_HARD_STOP_PCT 미러용.
     pit_pool: >0 이면 시점별 유니버스 — 신호 후보와 breadth 를 **그날의** 시총 상위 top_n 으로
               제한한다(`day_top`). 보유 포지션 관리는 유니버스와 무관(라이브와 같다).
+    dated_since: 날짜별 유니버스(12-07, I3 리그 「추세추종」) — 신호 후보와 breadth 를 **그날 쓰던 스냅샷**의 상위 top_n
+              으로 제한한다(`dated_on`). 목록에서 빠진 보유 종목도 끝까지 관리한다(라이브와 같다).
     """
-    dates, bars, closes, ordered = load_ohlcv(start, end, top_n, pit_pool, snapshot)
-    load_key = (start, end, top_n, pit_pool, snapshot)
+    dates, bars, closes, ordered = load_ohlcv(start, end, top_n, pit_pool, snapshot, dated_since)
+    load_key = _key(start, end, top_n, pit_pool, snapshot, dated_since)
     # ⚠️ 이름을 `shares` 로 하면 아래 진입부의 `shares = _target_shares(...)`(매수 주식수)가
     #    이 dict 를 덮어써, 첫 매수 다음 날부터 순위 계산이 int.get 으로 터진다(테스트로 발견).
     pit_shares = _SHARES.get(load_key, {}) if pit_pool else {}
     if pit_pool and not pit_shares:
         raise RuntimeError("시점별 모드인데 상장주식수가 없다 — 유니버스가 조용히 비게 된다")
+    sched = [(d, frozenset(cs)) for d, cs in dated_schedule(top_n, dated_since)] if dated_since else None
 
     def universe_on(date_str: str) -> frozenset[str] | None:
-        return day_top(bars, pit_shares, date_str, top_n, load_key) if pit_pool else None
+        if pit_pool:
+            return day_top(bars, pit_shares, date_str, top_n, load_key)
+        return dated_on(sched, date_str) if sched else None
     # 시뮬 구간 제한 — bars/closes 는 **전 구간을 그대로 둔다**. 이평·ATR·RS 워밍업은
     # 구간 이전 데이터에서 계속 계산되고, 매매 판단만 [sim_from, sim_to] 안에서 일어난다.
     # 워크포워드에서 폴드마다 데이터를 다시 로드하지 않기 위한 것이며, 동시에

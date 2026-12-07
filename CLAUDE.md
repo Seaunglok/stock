@@ -117,6 +117,10 @@
     등록 11-23, `lab_gen10`)** · 연구 계열 MA60·듀얼모멘텀·자산배분·한미반반 · 종료한 추세추종 · 고전 9종
     (`lab_classics`, 원 출처 파라미터) · AQR 저베타·퀄리티(`lab_factors`) · 외부 팩터 가치저변동(`lab_value_etf`, 223190 × I3).
   - 시험의 실데이터 캐시는 **고정 기준일(HOLDOUT 끝 10-21 이하)만** — 날짜별 캐시는 리그가 매일 받으며 `prune_live_cache` 가 지운다(11-19).
+  - **종목형 세 멤버(추세추종·저베타·퀄리티)는 날짜별 유니버스(12-07, 운용자 "갱신해야지")** — KOSPI 시총 상위 100 스냅샷을 **받은 다음
+    날부터** 쓰고 지난 날짜는 그때 목록(`backtest_dynamic.get_dated_universe` — 최신 목록을 소급하면 지난 기록이 바뀐다: 12-07 실측
+    저베타·퀄리티 수익·MDD 가 움직였다). 리그가 그 달 스냅샷이 없으면 기록 뒤 받는다(`universe_snapshot.py`, 키움 ka10099 · 「🗂️」 바뀐
+    종목 / 「⚠️ … 못 받음」 뒤 다음 실행이 다시). 스냅샷 `docs_cache/universe_kiwoom_*.json` 은 지우지 않는다(지우면 세 멤버가 멈춘다).
   - 규칙(10-22 확정, 상수 `RELEGATE_*`·`PROMO_*`·`CAPACITY`): 승격 = 120영업일·다르게 행동 20일·누적 +2%p·MDD≤20% 를 월간 점검 2회 연속 +
     운용자 승인 · **+ 통계 조건 S1(㉔ 11-23 선언, 2027-01 점검부터 — `league_stats.py`: 차이 수익 z ≥ 본페로니 단측 5%, 미달이면 '보류(통계)'
     · 공격형은 실계좌 재검토 자격에만 S2)** · 탈락 = MDD>25% 즉시 / 60영업일 뒤 월간 점검에서 챔피언 −10%p / 5회 연속 실패 · 중복(상관 0.98)은 알림만 · 월 신규 3 ·
@@ -256,7 +260,7 @@
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
 - **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `collect_i3_minutes.py` ·
-  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
+  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `universe_snapshot.py`(종목형 리그 멤버의 시총 상위 스냅샷 — 리그가 매달, 12-07) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
   `league_similarity.py`(리그 멤버 설계 닮음 — 긴 과거 상관, 읽기만) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·

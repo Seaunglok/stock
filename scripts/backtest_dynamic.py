@@ -130,6 +130,49 @@ def get_pit_pool(pool_n: int = 350, snapshot: str = "") -> list[tuple[str, int]]
     return out
 
 
+SNAP_DIR = Path(__file__).parent.parent / "docs_cache"
+_DATED_CACHE: dict = {}
+
+
+def get_dated_universe(top_n: int, since: str, cache_dir: Path | None = None) -> list[tuple[str, list[str]]]:
+    """날짜별 유니버스(2026-12-07) — [(스냅샷 받은 날 'YYYY-MM-DD', 그 스냅샷의 KOSPI 시총 상위 top_n)] 날짜 오름차순.
+
+    since(YYYY-MM-DD) 에 쓰던 스냅샷(since **전에** 받은 것 중 가장 최근)부터 그 뒤 스냅샷 전부. 스냅샷은 받은 날
+    **다음 날부터** 쓴다(`dated_on`). 그래서 새 스냅샷을 받아도 지난 날짜는 그때 쓰던 목록 그대로 — I3 리그는 매일
+    실전 시작일부터 다시 재생하므로, 최신 목록을 과거에 소급하는 `get_broad_universe` 를 쓰면 스냅샷을 바꿀 때마다
+    리그의 지난 기록이 바뀐다(10-21 소급 하니스 MAR 0.96 → 0.66 과 같은 종류). 고르는 규칙은 `_broad_codes` 와 같다
+    (`market_data.top_codes`). since 전에 받은 스냅샷이 없으면 그날 쓰던 목록을 모르므로 실패한다.
+    """
+    from src.mcp_servers.trend_mcp.market_data import _warn_if_stale, top_codes
+    cache_dir = Path(cache_dir) if cache_dir else SNAP_DIR
+    files = sorted(cache_dir.glob("universe_kiwoom_*.json"))
+    days = [(f"{f.stem[-8:-4]}-{f.stem[-4:-2]}-{f.stem[-2:]}", f) for f in files]
+    key = (top_n, since, str(cache_dir), tuple(d for d, _ in days))
+    if key in _DATED_CACHE:
+        return _DATED_CACHE[key]
+    before = [i for i, (d, _f) in enumerate(days) if d < since]
+    if not before:
+        raise RuntimeError(f"{since} 전에 받은 유니버스 스냅샷이 없다 — 그날 쓰던 목록을 모른다")
+    out = [(d, top_codes(json.loads(f.read_text(encoding="utf-8")), top_n)) for d, f in days[before[-1]:]]
+    for d, codes in out:
+        if len(codes) < top_n:
+            raise RuntimeError(f"스냅샷 {d} 의 KOSPI 종목이 {len(codes)}개 — {top_n} 에 모자란다(깨진 스냅샷)")
+    _warn_if_stale(out[-1][0].replace("-", ""))
+    _DATED_CACHE[key] = out
+    return out
+
+
+def dated_on(sched: list[tuple[str, object]], date_str: str):
+    """그날 쓰는 목록 — 그날 **전에** 받은 스냅샷 중 가장 최근(받은 날 다음 날부터 효력). sched 첫 항목보다 이른 날
+    (재생 워밍업)은 첫 항목."""
+    cur = sched[0][1]
+    for day, codes in sched:
+        if day >= date_str:
+            break
+        cur = codes
+    return cur
+
+
 def get_top50_by_date(yyyymmdd: str, broad: dict[str, list[dict]]) -> list[tuple[str, float]]:
     """broad universe 안에서 그날 거래대금 상위 50.
 

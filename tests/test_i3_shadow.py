@@ -366,7 +366,9 @@ def test_factor_members_start_from_the_same_line(league_data, monkeypatch):
     days = sorted(d for d in league_data["069500"] if "2023-01-01" <= d <= UPTO)
     synth = {f"S{i:02d}": {d: {"open": 1000 + i + k * (0.1 + i / 100), "close": 1000 + i + k * (0.1 + i / 100)}
                            for k, d in enumerate(days)} for i in range(25)}
-    monkeypatch.setattr(P, "_load", lambda *a, **k: (days, synth, {}, {}))
+    # 12-07: 전엔 옛 이름 `_load` 를 바꿔 끼워 실제로는 FDR 실데이터로 돌았다(리그는 load_ohlcv 를 부른다)
+    monkeypatch.setattr(P, "load_ohlcv", lambda *a, **k: (days, synth, {}, {}))
+    monkeypatch.setattr(P, "dated_schedule", lambda top_n, since: [("2000-01-01", list(synth))])
     import lab_factors as F
     monkeypatch.setattr(F, "load_fund", lambda: {c: {"2022": {"avail": "2023-03-01", "equity": 100 + i,
                                                               "net_income": 10 + i, "assets": 300, "op_income": 12 + i,
@@ -389,7 +391,8 @@ def test_factor_members_stop_where_stock_data_ends(league_data, monkeypatch):
     days = sorted(d for d in league_data["069500"] if "2023-01-01" <= d <= UPTO)
     synth = {f"S{i:02d}": {d: {"open": 1000 + i + k * (0.1 + i / 100), "close": 1000 + i + k * (0.1 + i / 100)}
                            for k, d in enumerate(days[:-1])} for i in range(25)}          # 마지막 날 시세 없음
-    monkeypatch.setattr(P, "_load", lambda *a, **k: (days[:-1], synth, {}, {}))
+    monkeypatch.setattr(P, "load_ohlcv", lambda *a, **k: (days[:-1], synth, {}, {}))
+    monkeypatch.setattr(P, "dated_schedule", lambda top_n, since: [("2000-01-01", list(synth))])
     monkeypatch.setattr(F, "load_fund", lambda: {c: {"2022": {"avail": "2023-03-01", "equity": 100 + i,
                                                               "net_income": 10 + i, "assets": 300, "op_income": 12 + i,
                                                               "liabilities": 100 - i}} for i, c in enumerate(synth)})

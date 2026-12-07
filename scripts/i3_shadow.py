@@ -262,7 +262,8 @@ def _run_trend(data: dict, start: str, equity: float, upto: str) -> dict:
     from backtest_walkforward import Costs
     from src.mcp_servers.trend_mcp import costs as C
     cfg, k = TP.live_cfg()
-    dates, _b, _c, _o = P.load_ohlcv(TP.DATA_START, upto, 100)
+    # 날짜별 유니버스(12-07): 그날 쓰던 스냅샷의 상위 100 — 새 스냅샷은 받은 다음 날부터, 지난 날짜는 그때 목록 그대로
+    dates, _b, _c, _o = P.load_ohlcv(TP.DATA_START, upto, 100, dated_since=start)
     win = [d for d in dates if d >= start]
     if not win:
         return {"curve": [(start, round(equity))], "w_hist": {}, "trade_days": [], "nav_hist": {start: equity}, "w": None}
@@ -272,7 +273,7 @@ def _run_trend(data: dict, start: str, equity: float, upto: str) -> dict:
                      P.Sizing(mode="notional", position_pct=k["position_pct"]), k["max_pos"], 0,
                      "partial" in k["exits"], P.sector_map(), hard_stop_pct=k["hard_stop"],
                      rank_mode=k["rank_mode"], regime_ma=k["regime_ma"], breadth_min=k["breadth_min"],
-                     exits=k["exits"], sim_from=start, sim_to=dates[-1], cost_fn=trend_cost_fn)
+                     exits=k["exits"], sim_from=start, sim_to=dates[-1], cost_fn=trend_cost_fn, dated_since=start)
     scale = equity / P.START_EQUITY                   # 다른 예탁으로 이미 로드됐으면 비율로 맞춘다
     curve = [(d, round(v * scale)) for d, v in zip(win, res.equity_curve)]
     return {"curve": curve, "w_hist": {}, "trade_days": [], "nav_hist": dict(curve), "w": None}
@@ -322,7 +323,8 @@ def _run_vbreak(data: dict, start: str, equity: float, upto: str) -> dict:
 
 
 def _run_factor(kind: str):
-    """AQR 팩터(lab_factors) — 대형주 100 은 '추세추종' 멤버와 같은 _load 키라 캐시를 같이 쓴다(추가 로드 0)."""
+    """AQR 팩터(lab_factors) — 대형주 100 은 '추세추종' 멤버와 같은 로드 키라 캐시를 같이 쓴다(추가 로드 0).
+    고르는 종목은 그 월말에 쓰던 스냅샷의 상위 100(날짜별 유니버스, 12-07)."""
     def run(data: dict, start: str, equity: float, upto: str) -> dict:
         import contextlib
         import io
@@ -330,10 +332,14 @@ def _run_factor(kind: str):
         import lab_factors as F
         import trend_paper as TP
         with contextlib.redirect_stdout(io.StringIO()):
-            _d, bars, _c, _o = P.load_ohlcv(TP.DATA_START, upto, 100)
+            _d, bars, _c, _o = P.load_ohlcv(TP.DATA_START, upto, 100, dated_since=start)
+        sched = P.dated_schedule(100, start)
+
+        def universe_on(d: str):
+            return P.dated_on(sched, d)
         ends = month_ends_live(sorted(data[K.BASE]))
-        inner = (F.bab_target(bars, data[KOSPI], ends) if kind == "BAB"
-                 else F.qmj_target(bars, F.load_fund(), ends))
+        inner = (F.bab_target(bars, data[KOSPI], ends, universe_on=universe_on) if kind == "BAB"
+                 else F.qmj_target(bars, F.load_fund(), ends, universe_on=universe_on))
         # 종목 시세(FDR 날짜표 기준)는 15:50 에 하루 늦다 — KODEX 달력(오늘까지)으로 돌리면 오늘 칸이 가격 없이 0 이 되고
         # 기준일만 '오늘'로 보였다(10-23 저베타·퀄리티 0.00%). 시세가 있는 날까지만 돌려 기준일을 정직하게(추세추종과 같게).
         last = max((max(b) for b in bars.values() if b), default="")
@@ -1039,7 +1045,21 @@ async def main_async(now: datetime) -> int:
     await notify(weekly_table(rec) if now.weekday() == 4 else summary_line(rec))
     for text, critical in msgs:
         await notify(text, critical=critical)
+    snap_msg = await refresh_universe(now)                    # 기록을 다 쓴 뒤 — 실패해도 오늘 기록은 남았다
+    if snap_msg:
+        await notify(snap_msg)
     return 0
+
+
+async def refresh_universe(now: datetime, cache_dir: Path | None = None) -> str | None:
+    """그 달 유니버스 스냅샷이 없으면 받는다(12-07, 운용자 "갱신해야지") — 「추세추종」·「저베타」·「퀄리티」가 고르는
+    KOSPI 시총 상위 100. 받은 날 **다음 날부터** 쓰이므로(`backtest_dynamic.dated_on`) 오늘 기록과 무관하다.
+    → 받으면 바뀐 종목 한 줄 · 못 받으면 알림 한 줄(그 달 파일이 없으니 다음 실행이 다시) · 이번 달에 이미 있으면 None."""
+    import universe_snapshot as U
+    day = now.strftime("%Y-%m-%d")
+    if U.newest_day(cache_dir)[:7] >= day[:7]:
+        return None
+    return U.summary(await U.refresh(day, cache_dir))
 
 
 def weekly_table(rec: dict) -> str:

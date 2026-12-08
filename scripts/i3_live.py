@@ -27,7 +27,9 @@ Windows 작업 스케줄러가 단발로 부른다(상주 데몬 아님 — hang
 - **대기 판단의 유효 기간은 평일 4일**(11-23, 전엔 달력 4일 — 12-30 판단이 01-04 에 버려졌다). 버릴 때는 state.w 를
   계좌가 실제로 든 목표(prev_w)로 되돌린다 — 새 목표로 남기면 다음 판단이 '유지'로 굳어 엔진과 계좌가 어긋났다.
 
-운용 자금: 계좌 추정예탁자산 − I3 외 보유분(현재 SK이노베이션 — 추세추종 데몬이 청산 관리) = I3 자산.
+운용 자금: 계좌 추정예탁자산 − I3 외 보유분(SK이노베이션 · 실험 몫 ETF) − 실험 몫 현금(`exp_ledger`, 12-08~) = I3 자산.
+실험 몫(12-07 운용자 결정, `exp_live.py`)은 계좌의 10% 로 공격형 리그 멤버 하나를 실제로 따라 한다 — 그 현금은 계좌 현금에
+섞이므로 장부 값을 빼야 I3 가 그 돈으로 사지 않고, 낙폭 예산이 실험 손익을 I3 것으로 보지 않는다. 장부를 못 읽으면 중단.
 """
 from __future__ import annotations
 
@@ -48,6 +50,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
         sys.path.insert(0, _p)
 
 import atomic_io as AIO  # noqa: E402
+import exp_ledger as XL  # noqa: E402  — 실험 몫 현금(12-08) — I3 자산에서 뺀다
 import heartbeat as HB  # noqa: E402
 import i3_core as K  # noqa: E402
 import i3_fills as FL  # noqa: E402
@@ -137,10 +140,22 @@ class Notifier(Protocol):
 
 
 # ── 판단 ─────────────────────────────────────────────────────────────────────
-def sleeve_nav(equity: float, holdings: list[dict]) -> float:
-    """I3 자산 = 추정예탁자산 − I3 가 아닌 보유분 평가액(현재가)."""
+def sleeve_nav(equity: float, holdings: list[dict], reserved: float = 0.0) -> float:
+    """I3 자산 = 추정예탁자산 − I3 가 아닌 보유분 평가액(현재가) − reserved(실험 몫 현금, `exp_ledger`)."""
     other = sum(h["qty"] * h["cur"] for h in holdings if h["symbol"] not in (K.BASE, K.CASH))
-    return equity - other
+    return equity - other - reserved
+
+
+async def _reserved(path: Path | None, notify: Notifier, phase: str) -> float | None:
+    """실험 몫 현금 — path 가 None 이면 0(옛 길·시험). 장부를 못 읽으면 None + critical(0 으로 믿지 않는다)."""
+    if path is None:
+        return 0.0
+    try:
+        return XL.reserved_cash(path)
+    except Exception as e:
+        await notify(f"⛔ [I3] 실험 몫 장부(data/exp/state.json)를 못 읽어 {phase} 중단 — {type(e).__name__}: {str(e)[:150]}",
+                     critical=True)
+        return None
 
 
 def check_consistency(long_hist: dict[str, dict], recent: dict[str, dict], today: str,
@@ -210,8 +225,9 @@ def missing_bar_reason(today: str, long_base: dict, long_kospi: dict, rb: dict, 
 async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: datetime,
                        state_path: Path = STATE_FILE, events_path: Path = EVENTS_FILE,
                        dry_run: bool = True, session: MS.Session | None = None,
-                       upcoming: tuple[MS.Session, ...] | list = ()) -> dict:
-    """session = 오늘 장 시간(None 이면 평소 09:00~15:30) · upcoming = 곧 올 장 시간 변경일(알림에 미리 적는다)."""
+                       upcoming: tuple[MS.Session, ...] | list = (), reserved_path: Path | None = None) -> dict:
+    """session = 오늘 장 시간(None 이면 평소 09:00~15:30) · upcoming = 곧 올 장 시간 변경일(알림에 미리 적는다) ·
+    reserved_path = 실험 몫 장부(실전은 `exp_ledger.STATE_FILE` — None 이면 빼지 않는다)."""
     today = now.strftime("%Y-%m-%d")
     ses = session or MS.Session(today)
     if now.time() < ses.decide_after:
@@ -262,7 +278,10 @@ async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: da
     if eq <= 0:
         await notify("⛔ [I3] 예탁자산 조회 실패 — 판단 중단", critical=True)
         return {"abort": "예탁자산 0"}
-    nav = sleeve_nav(eq, hold)
+    reserved = await _reserved(reserved_path, notify, "판단")
+    if reserved is None:
+        return {"abort": "실험 몫 장부 읽기 실패"}
+    nav = sleeve_nav(eq, hold, reserved)
 
     st = load_state(state_path)
     # 입출금 보정(P1-①, i3_flows): 낙폭 예산은 '성과 지수'(실제 자산 ÷ 좌수)로 본다 — 출금이 손실로 보이지 않게.
@@ -292,6 +311,8 @@ async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: da
            "close": {K.BASE: base[today]["close"], K.CASH: (await market.recent(K.CASH)).get(today, {}).get("close")},
            "index": round(idx, 2), "units": round(units, 10),
            "flow": {"amount": round(flow), "how": how, "resid": round(resid)}}
+    if reserved:
+        rec["exp_cash"] = round(reserved)          # 실험 몫 현금(I3 자산에서 뺀 값) — 0 이면 옛 기록과 같게 적지 않는다
     st["navs"] = navs[-600:]
     st["acct"] = {"date": today, "snap": F.snapshot(hold, nav, (K.BASE, K.CASH)), "index": idx, "units": units}
     st["last_decision"] = rec
@@ -378,8 +399,9 @@ async def phase_trade(broker: Broker, notify: Notifier, now: datetime, prices: d
                       state_path: Path = STATE_FILE, events_path: Path = EVENTS_FILE,
                       dry_run: bool = True, halt: bool = False, wait_after_open=None,
                       before_check=None, fills_path: Path | None = None,
-                      session: MS.Session | None = None) -> dict:
-    """session = 오늘 장 시간(None 이면 평소) — 매매 시간대가 개장 시각을 따른다(10:00 개장이면 09:30~10:20)."""
+                      session: MS.Session | None = None, reserved_path: Path | None = None) -> dict:
+    """session = 오늘 장 시간(None 이면 평소) — 매매 시간대가 개장 시각을 따른다(10:00 개장이면 09:30~10:20) ·
+    reserved_path = 실험 몫 장부(판단과 같다)."""
     today = now.strftime("%Y-%m-%d")
     window = (session or MS.Session(today)).trade_window
     in_window = window[0] <= now.time() <= window[1]
@@ -416,7 +438,10 @@ async def phase_trade(broker: Broker, notify: Notifier, now: datetime, prices: d
         await notify("⛔ [I3] 계좌 조회 실패 — 매매 중단", critical=True)
         return {"abort": "계좌 조회 실패"}
     eq, _ = await broker.equity()
-    nav = sleeve_nav(eq, hold)
+    reserved = await _reserved(reserved_path, notify, "매매")
+    if reserved is None:
+        return {"abort": "실험 몫 장부 읽기 실패"}
+    nav = sleeve_nav(eq, hold, reserved)
     cur = {h["symbol"]: h["qty"] for h in hold if h["symbol"] in (K.BASE, K.CASH)}
     if any(prices.get(c, 0) <= 0 for c in (K.BASE, K.CASH)):
         await notify("⛔ [I3] 기준가 없음 — 매매 중단", critical=True)
@@ -719,7 +744,7 @@ async def _run_phase(phase: str) -> int:
         now = datetime.now()
     if phase == "decide":
         res = await phase_decide(KiwoomMarket(), KiwoomBroker(), _notify, now, dry_run=dry, session=ses,
-                                 upcoming=soon)
+                                 upcoming=soon, reserved_path=XL.STATE_FILE)
     else:
         st = load_state()
         close = (st.get("last_decision") or {}).get("close") or {}
@@ -743,7 +768,8 @@ async def _run_phase(phase: str) -> int:
                 and win[0] <= now.time() <= win[1]:
             await wait_broker_ready(broker, datetime.combine(now.date(), ses.broker_wait_until))
         res = await phase_trade(broker, _notify, now, prices, dry_run=dry, halt=halt,
-                                wait_after_open=wait_buy, before_check=settle, session=ses)
+                                wait_after_open=wait_buy, before_check=settle, session=ses,
+                                reserved_path=XL.STATE_FILE)
     log.info("[%s] %s", phase, json.dumps(res, ensure_ascii=False, default=str)[:500])
     print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
     return 0

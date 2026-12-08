@@ -34,7 +34,7 @@ ROOT = "d:/kiwoom_rest_study/multi_agent_kiwoom/"
 SHELL_TOOLS = {"Bash", "PowerShell"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 
-_OPS = ("i3_live", "i3_decide", "i3_trade", "i3_notion", "i3_notion_sync", "i3_shadow", "aggr_shadow",
+_OPS = ("i3_live", "exp_live", "i3_decide", "i3_trade", "i3_notion", "i3_notion_sync", "i3_shadow", "aggr_shadow",
         "collect_i3_minutes", "market_journal", "market_journal_morning", "market_features", "market_flows",
         "market_flows_backfill", "kiwoom_net_check", "trend_watchdog", "run_mcp_local")
 SHELL_RULES: tuple[tuple[re.Pattern, str], ...] = (

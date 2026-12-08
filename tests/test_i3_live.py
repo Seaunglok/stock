@@ -869,6 +869,7 @@ def test_run_phase_wiring_waits_and_passes_session(monkeypatch, start, phase, sl
     monkeypatch.setattr(LV, "KiwoomMarket", lambda: object())
     assert run(LV._run_phase(phase)) == 0
     assert f"{got['session'].open:%H:%M}" == ses_open
+    assert got["reserved_path"] == LV.XL.STATE_FILE        # 12-08 실험 몫 현금을 실전 길에서 뺀다
     if slept is None:
         assert sleeps[:1] != [3600.0] and notes.msgs == []
     else:

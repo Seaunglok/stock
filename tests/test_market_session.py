@@ -48,7 +48,7 @@ def test_suneung_2026_from_real_calendar():
     assert (s.open, s.close, s.confirmed) == (time(10, 0), time(16, 30), True)
     assert s.decide_after == time(16, 35)                            # 11-19 은 손으로 16:45 로 옮겼던 날
     assert s.trade_window == (time(9, 30), time(10, 20)) and s.sell_at == time(9, 50)
-    assert s.guard_windows() == ((time(8, 30), time(10, 20)), (time(15, 50), time(16, 45)))
+    assert s.guard_windows() == ((time(8, 30), time(10, 20)), (time(14, 50), time(16, 35)), (time(15, 50), time(16, 45)))
 
 
 def test_new_year_2027_from_real_calendar():
@@ -58,7 +58,7 @@ def test_new_year_2027_from_real_calendar():
     assert s.decide_after == time(15, 35)                            # 마감이 같으면 판단도 그대로
     assert (s.sell_at, s.buy_after, s.settle_at, s.broker_wait_until) == \
         (time(9, 50), time(10, 5, 30), time(10, 0, 30), time(10, 15))
-    assert s.guard_windows() == ((time(8, 30), time(10, 20)), (time(15, 50), time(16, 0)))
+    assert s.guard_windows() == ((time(8, 30), time(10, 20)), (time(14, 50), time(15, 35)), (time(15, 50), time(16, 0)))
     assert [x.day for x in MS.upcoming("2026-12-30")] == ["2027-01-04"]
     assert MS.upcoming("2026-12-27") == [] and MS.upcoming("2027-01-04") == []
 

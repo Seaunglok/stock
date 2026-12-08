@@ -38,8 +38,14 @@ SELL_FROM_OPEN = timedelta(minutes=-10)
 BUY_FROM_OPEN = timedelta(minutes=5, seconds=30)
 SETTLE_FROM_OPEN = timedelta(seconds=30)
 BROKER_WAIT_FROM_OPEN = timedelta(minutes=15)
-# 주문 시간 훅 — 평소 08:30~09:20 · 15:50~16:00. 장 시간이 바뀐 날은 평소 창과 바뀐 창을 합친다(배치가 기다리는 동안도 막는다).
-GUARD_NORMAL = ((time(8, 30), time(9, 20)), (time(15, 50), time(16, 0)))
+# 실험 몫 종가매매(12-08 운용자 — `exp_live --phase close`): 장중 뉴스로 묻기 → 장 마감 동시호가(마감 10분 전~마감) 매수
+CLOSE_ASK_FROM_CLOSE = timedelta(minutes=-40)     # 14:50 — 예약작업 ExpClose 시각(뉴스 창 끝 · Claude 에게 묻기)
+CLOSE_BUY_FROM_CLOSE = timedelta(minutes=-9)      # 15:21 — 동시호가(15:20~15:30) 안, 시작 직후의 혼잡을 비켜서
+CLOSE_SETTLE_FROM_CLOSE = timedelta(minutes=1)    # 15:31 — 종가 체결 뒤 잔고·체결내역 대조
+CLOSE_UNTIL_CLOSE = timedelta(minutes=5)          # 마감 단계 시간대 끝(15:35)
+# 주문 시간 훅 — 평소 08:30~09:20 · 14:50~15:35(실험 몫 종가매매) · 15:50~16:00. 장 시간이 바뀐 날은 평소 창과 바뀐 창을
+# 합친다(배치가 기다리는 동안도 막는다).
+GUARD_NORMAL = ((time(8, 30), time(9, 20)), (time(14, 50), time(15, 35)), (time(15, 50), time(16, 0)))
 GUARD_AFTER_DECIDE = timedelta(minutes=10)
 SANE_RANGE = (time(7, 0), time(18, 0))           # 일정 파일의 시각이 이 밖이면 오타로 본다
 
@@ -84,10 +90,28 @@ class Session:
     def broker_wait_until(self) -> time:
         return _plus(self.open, BROKER_WAIT_FROM_OPEN)
 
-    def guard_windows(self) -> tuple[tuple[time, time], tuple[time, time]]:
-        (m0, m1), (a0, a1) = GUARD_NORMAL
+    @property
+    def close_ask_at(self) -> time:
+        return _plus(self.close, CLOSE_ASK_FROM_CLOSE)
+
+    @property
+    def close_buy_at(self) -> time:
+        return _plus(self.close, CLOSE_BUY_FROM_CLOSE)
+
+    @property
+    def close_settle_at(self) -> time:
+        return _plus(self.close, CLOSE_SETTLE_FROM_CLOSE)
+
+    @property
+    def close_window(self) -> tuple[time, time]:
+        return self.close_ask_at, _plus(self.close, CLOSE_UNTIL_CLOSE)
+
+    def guard_windows(self) -> tuple[tuple[time, time], ...]:
+        (m0, m1), (c0, c1), (a0, a1) = GUARD_NORMAL
         t0, t1 = self.trade_window
-        return (min(m0, t0), max(m1, t1)), (a0, max(a1, _plus(self.decide_after, GUARD_AFTER_DECIDE)))
+        k0, k1 = self.close_window
+        return ((min(m0, t0), max(m1, t1)), (min(c0, k0), max(c1, k1)),
+                (a0, max(a1, _plus(self.decide_after, GUARD_AFTER_DECIDE))))
 
     def label(self) -> str:
         return f"{self.open:%H:%M}~{self.close:%H:%M}"

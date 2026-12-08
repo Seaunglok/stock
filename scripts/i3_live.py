@@ -107,7 +107,10 @@ def load_state(path: Path = STATE_FILE) -> dict:
 
 def save_state(st: dict, path: Path = STATE_FILE) -> None:
     """원자적 쓰기 + 직전 본 .bak(복사) — 11-18 전엔 state.json 을 .bak 으로 '옮긴' 뒤 교체해, 교체가 막히면 state.json 이
-    없어지고 다음 load_state 가 {} 로 처음부터 시작했다(atomic_io 문서)."""
+    없어지고 다음 load_state 가 {} 로 처음부터 시작했다(atomic_io 문서).
+    실험 몫 장부 모양(funded 칸)은 거부 — 12-08 저녁 경로 없이 불러 I3 장부를 실험 몫 장부로 덮어쓴 사고(state.bak 으로 되돌림)."""
+    if "funded" in st:
+        raise ValueError("실험 몫 장부(funded 칸)를 I3 save_state 로 쓰려 함 — exp_ledger.save 를 쓴다")
     st["updated"] = datetime.now().isoformat(timespec="seconds")
     AIO.write_text(path, json.dumps(st, ensure_ascii=False, indent=2), keep_bak=True)
 
@@ -146,12 +149,13 @@ def sleeve_nav(equity: float, holdings: list[dict], reserved: float = 0.0) -> fl
     return equity - other - reserved
 
 
-async def _reserved(path: Path | None, notify: Notifier, phase: str) -> float | None:
-    """실험 몫 현금 — path 가 None 이면 0(옛 길·시험). 장부를 못 읽으면 None + critical(0 으로 믿지 않는다)."""
+async def _reserved(path: Path | None, notify: Notifier, phase: str, open_sell_ok_on: str | None = None) -> float | None:
+    """실험 몫 현금 — path 가 None 이면 0(옛 길·시험). 장부를 못 읽거나 실험 몫 주문이 정산 전이면 None + critical
+    (0 으로 믿지 않는다). open_sell_ok_on = 매매 단계의 오늘 — 같은 날 아침 실험 몫 매도는 정산 전이어도 된다(`exp_ledger`)."""
     if path is None:
         return 0.0
     try:
-        return XL.reserved_cash(path)
+        return XL.reserved_cash(path, open_sell_ok_on)
     except Exception as e:
         await notify(f"⛔ [I3] 실험 몫 장부(data/exp/state.json)를 못 읽어 {phase} 중단 — {type(e).__name__}: {str(e)[:150]}",
                      critical=True)
@@ -438,7 +442,7 @@ async def phase_trade(broker: Broker, notify: Notifier, now: datetime, prices: d
         await notify("⛔ [I3] 계좌 조회 실패 — 매매 중단", critical=True)
         return {"abort": "계좌 조회 실패"}
     eq, _ = await broker.equity()
-    reserved = await _reserved(reserved_path, notify, "매매")
+    reserved = await _reserved(reserved_path, notify, "매매", open_sell_ok_on=today)
     if reserved is None:
         return {"abort": "실험 몫 장부 읽기 실패"}
     nav = sleeve_nav(eq, hold, reserved)

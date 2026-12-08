@@ -111,9 +111,10 @@ def is_trading_day(rec: dict) -> bool:
     return bool(((c.get("flows_prelim") or {}).get("kospi") or {}))
 
 
-def build_prompt(day: str, rec: dict, question: str = QUESTION) -> tuple[str, int]:
+def build_prompt(day: str, rec: dict, question: str = QUESTION, lead: str | None = None) -> tuple[str, int]:
     """그날 일지 → (넣을 글, 제목 수). 같은 일지면 같은 글(정해진 순서·개수).
-    question 은 N2(`llm_news_n2`, 12-03)가 자기 질문을 넣는 자리 — 기본값이면 11-25 선언의 글 그대로(글자 하나 다르지 않다)."""
+    question 은 N2(`llm_news_n2`, 12-03)가 자기 질문을 넣는 자리 — 기본값이면 11-25 선언의 글 그대로(글자 하나 다르지 않다).
+    lead 는 N3(`llm_news_n3`, 12-08 — 장중 14:50 에 묻는다)가 첫 줄(날짜·시각)을 바꾸는 자리 — None 이면 장 마감 뒤 문구 그대로."""
     m, c = rec.get("morning") or {}, rec.get("close") or {}
     seen: set[str] = set()
 
@@ -135,7 +136,8 @@ def build_prompt(day: str, rec: dict, question: str = QUESTION) -> tuple[str, in
            if str(e.get("date", "")) >= day][:N_CALENDAR]
     win = (c.get("news_window") or [None, None])[1] or ""
     wd = WEEKDAY[datetime.fromisoformat(day).weekday()]
-    parts = [f"날짜: {day}({wd}) — 한국 장 마감(15:30) 뒤, {str(win)[11:16] or '장 마감 무렵'} 까지 나온 글.", question,
+    first = lead if lead is not None else f"날짜: {day}({wd}) — 한국 장 마감(15:30) 뒤, {str(win)[11:16] or '장 마감 무렵'} 까지 나온 글."
+    parts = [first, question,
              f"\n[공시 — 주요사항보고 {len(dart)}건]", *(dart or ["- 없음"]),
              "\n[일정 — 오늘부터]", *(cal or ["- 없음"]),
              f"\n[대표 제목 {len(heads)}건]", *heads,

@@ -46,9 +46,5 @@ REM Separate clean call after N1, so N2 never sees N1's answer - scripts\llm_new
 echo ---- llm_news_n2 %TIME% >> logs\i3\i3_task.log
 "D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\llm_news_n2.py >> logs\i3\i3_task.log 2>&1
 echo llm_news_n2_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
-REM Experiment sleeve decide (12-08 - real money, 10%% of the account follows LLM-N2: scripts\exp_live.py).
-REM Needs today's N2 judgment, so after llm_news_n2. Does not change RC; failures send a Telegram alert.
-echo ---- exp %TIME% >> logs\i3\i3_task.log
-"D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\exp_live.py --phase decide >> logs\i3\i3_task.log 2>&1
-echo exp_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
+REM (The experiment sleeve no longer runs here - 12-08 it moved to the closing auction: scripts\exp_close.cmd at 14:50.)
 exit /b %RC%

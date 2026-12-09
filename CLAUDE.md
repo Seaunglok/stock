@@ -35,7 +35,7 @@
 | 평일 08:30 | `MarketJournalMorning` | 전 거래일 **확정** 수급(ka10051 KRX·억원 + ka90010 프로그램)·밤사이 미국·뉴스·일정 → 텔레그램, 수급 이력 1행 |
 | 매일 08:40~ 5분마다 | `KiwoomTrendWatchdog` → `trend_watchdog.cmd` | MCP 서버 기동·감시(이름만 trend — `TREND_WATCHDOG_DAEMON=off` 라 데몬은 안 띄운다) |
 | 평일 08:50 | `I3Trade` → `i3_trade.cmd` | **`exp_live.py --phase open`(12-08~, 실험 몫 — 든 ETF 시장가 매도 주문만, 없으면 조용히)** → `i3_live.py --phase trade` 전날 판단대로 매매(대기 판단 없으면 건너뜀) → **`exp_live.py --phase settle`(09:00:45 뒤 아침 매도를 실험 몫 장부에)** |
-| 매일 09:00 | `ClaudeCliDaily` → `cmd /k claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. 다시 만들기 `scripts/register_claude_daily.ps1` |
+| 매일 09:00 | `ClaudeCliDaily` → `cmd /k scripts\claude_daily.cmd` → `claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. **12-09~ 런처가 `claude --version` 으로 먼저 확인 — 막히면 30초 간격 10번, 시도마다 `logs/claude_daily/launch.log`, 다 실패면 텔레그램 「⚠️ [Claude 창]」**(§8). 다시 만들기 `scripts/register_claude_daily.ps1` |
 | 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
 | 평일 14:50 | `ExpClose` → `exp_close.cmd` | **12-08 저녁~ 실험 몫 종가매매(실주문, 약 41분)** — 남은 정산 → 키움 오늘 일봉(휴장 확인) → 아침 매도 안 된 ETF 가 남았으면 안 삼 → Claude N3(`llm_news_n3` — 14:50 까지 장중 뉴스, 오늘 종가→내일 시가 ±1) → 손실 한도 → (첫날) 488770 매도로 몫 마련 → 15:21 현재가 +1% 지정가(종가 동시호가) → 15:31 대조 → 장부. 마감 시각이 바뀐 날은 따라 밀린다. 다시 만들기 `scripts/register_exp_close.ps1` |
 | 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~). (실험 몫은 12-08 저녁부터 여기서 돌지 않는다 — `ExpClose`) |
@@ -258,6 +258,11 @@
   없는 행만 채운다(prep 창이 최근 ~10일). **미리 막기(12-07)**: 로그인은 약 30일마다 끝나고, 끝나기 6일 전부터 `%TEMP%\i3_notion.log` 에
   "this sign-in ends between …" 경고가 뜬다(Claude 뉴스 판단 N1·N2 도 같은 로그인). 만료 시각은 `claude auth status` 의 `loginExpiresAt`.
   12-07 운용자 `claude auth login` → **2027-01-06 12:38 만료** — 다음 갱신은 Flow Task(01-04).
+- **09:00 원격 제어 창이 비었다(12-09)**: cmd 창에 「액세스가 거부되었습니다.」 한 줄 — `claude.exe` 가 시작 순간 막혔다(몇 분 뒤엔 같은 파일이
+  정상 · 서명·권한 정상 · Windows 이벤트 없음). **이 PC 의 실시간 백신은 알약**(Defender 꺼짐, 알약 기록은 암호화라 차단 주체는 확인 못 함).
+  → 런처 `claude_daily.cmd` 가 다시 해 본다(기록 rc 5 = 액세스 거부 · 9009 = 파일 없음). 창이 비었으면: 그 cmd 창을 닫고 `Start-ScheduledTask ClaudeCliDaily`
+  (창이 열려 있으면 IgnoreNew 로 무시된다). 빈 창 화면 글자는 콘솔에 붙어 읽을 수 있다(읽기만). 같은 날 13:29 세션은 2.1.340 을 받고도 「Auto-update failed」 —
+  쓰는 2.1.339 는 정상, 다음 날 다시 시도한다.
 - **토큰 8005**: 클라이언트가 공유 캐시(`%TEMP%/kiwoom_token_cache/`) + 강제 재발급으로 자동복구. 안 되면 `KIWOOM_PRODUCTION_MODE` 와 키 종류
   (실거래/모의) 일치 확인, 캐시 삭제 후 재시도.
 - 로그: `logs/i3/i3_live.log`(판단·매매·키움 조회 경고) · `logs/i3/i3_task.log`(배치 전체) · `%TEMP%\i3_notion.log` ·
@@ -280,7 +285,7 @@
   `league_similarity.py`(리그 멤버 설계 닮음 — 긴 과거 상관, 읽기만) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·
-  `trend_watchdog.cmd` · `theme_snapshot.cmd` · `market_breadth.cmd` · `exp_close.cmd`(실험 몫 14:50).
+  `trend_watchdog.cmd` · `theme_snapshot.cmd` · `market_breadth.cmd` · `exp_close.cmd`(실험 몫 14:50) · `claude_daily.cmd`(09:00 원격 세션 런처 + `claude_daily_alert.py`).
 - **데이터**: `data/i3/`(state·events·fills·shadow) · `data/exp/`(실험 몫 장부 state·history·fills — 지우면 I3 가 멈춘다, `.bak` 있음) · `data/bar_archive/`(일봉 보관 — 지우지 않는다, `.bak` 있음) · `data/llm_news/` · `data/aggr/` ·
   `data/market_journal/` · `data/market_flows/` · `data/minute/` · `data/kiwoom_net/` ·
   `docs_cache/lab/`(연구 캐시 — 커밋하지 않는다).

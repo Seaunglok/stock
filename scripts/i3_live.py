@@ -614,7 +614,7 @@ class KiwoomBroker:
         return px
 
     async def orderable(self, code, price):
-        """kt00010 주문가능금액(ord_alowa). 응답이 이상하면 None — 0 으로 믿지 않는다."""
+        """kt00010 증거금 100% 주문가능금액(판 돈 포함 — `kiwoom_read.parse_orderable`, 12-09). 이상하면 None — 0 으로 믿지 않는다."""
         import kiwoom_read as KR
         cash, r = await KR.orderable_amount(code, price)
         if cash is None:

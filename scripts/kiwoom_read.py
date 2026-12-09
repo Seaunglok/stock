@@ -168,14 +168,37 @@ async def current_price(code: str) -> tuple[float | None, Result]:
     return (p or None), r
 
 
+ORDERABLE_FIELD = "profa_100ord_alow_amt"     # 증거금 100% 주문가능금액 — 현금만(미수 없음), 판 돈(재사용 가능) 포함
+ORDERABLE_OLD = "ord_alowa"                   # 주문가능현금 — 예수금뿐, 그날 판 돈이 빠진다(12-09 사고)
+
+
+def parse_orderable(data: dict) -> tuple[float | None, str]:
+    """kt00010 응답 → 매수에 쓸 수 있는 돈 + 경고(없으면 '').
+
+    12-09 실측: 488770 4주를 그날 판 뒤 `ord_alowa`(= 예수금 `entr`) 45,577원 · 판 돈 `tdy_reu_alowa` 425,612원 ·
+    `profa_100ord_alow_amt` 471,189원(= 둘의 합). `ord_alowa` 로 읽으면 실험 몫 15:21 매수가 0주였고, I3 가 머니마켓 →
+    KODEX200 으로 바꾸는 날(08:50 매도 → 09:05 매수)도 같았다 → 증거금 100% 칸을 쓴다(미수 없이 살 수 있는 만큼).
+    그 칸이 없으면 옛 `ord_alowa`(적게 잡을 뿐 넘치게 사지는 않는다) + 경고. 둘 다 없으면 None — 0 으로 믿지 않는다."""
+    if not isinstance(data, dict):
+        return None, "응답 없음"
+    if ORDERABLE_FIELD in data:
+        return num(data, ORDERABLE_FIELD), ""
+    if ORDERABLE_OLD in data:
+        return num(data, ORDERABLE_OLD), f"{ORDERABLE_FIELD} 없음 — {ORDERABLE_OLD}(그날 판 돈 빠짐)로 읽음"
+    return None, f"응답에 주문가능금액({ORDERABLE_FIELD}·{ORDERABLE_OLD}) 없음"
+
+
 async def orderable_amount(code: str, price: float) -> tuple[float | None, Result]:
-    """kt00010 매수 주문가능금액(ord_alowa). 응답이 이상하면 None — 0 으로 믿지 않는다."""
+    """kt00010 매수 주문가능금액(`parse_orderable` — 증거금 100%, 판 돈 포함). 응답이 이상하면 None — 0 으로 믿지 않는다."""
     r = await call(API["orderable"], {"stk_cd": code, "trde_tp": "2", "uv": won(price) or "0"})
-    if not r.ok or "ord_alowa" not in r.data:
-        if r.ok:
-            r = Result(r.data, "fail", "응답에 ord_alowa 없음")
+    if not r.ok:
         return None, r
-    return num(r.data, "ord_alowa"), r
+    cash, why = parse_orderable(r.data)
+    if cash is None:
+        return None, Result(r.data, "fail", why)
+    if why:
+        log.warning("[KIWOOM] kt00010 %s: %s", code, why)
+    return cash, r
 
 
 async def minute_rows(code: str) -> tuple[list[dict], Result]:

@@ -20,6 +20,7 @@ import exp_live as X  # noqa: E402
 import i3_core as K  # noqa: E402
 import i3_flows as F  # noqa: E402
 import i3_live as IL  # noqa: E402
+import kiwoom_read as KR  # noqa: E402
 import market_session as MS  # noqa: E402
 from test_i3_live import FakeMarket, _days  # noqa: E402  — I3 판단과 실제로 맞물리는지 보려고 같은 가짜 시장을 쓴다
 
@@ -44,11 +45,15 @@ class Notes:
 
 class Broker:
     """주문이 바로 체결되는 계좌 — 매도는 현재가, 매수는 지정가 −5원. 현금·수수료(`i3_flows.fee_won`)까지 따라가고,
-    체결내역엔 주문한 날·시각(가짜 시계 day·tm)을 찍는다."""
+    체결내역엔 주문한 날·시각(가짜 시계 day·tm)을 찍는다.
+    주문가능금액은 **키움 kt00010 응답 모양**(12-09 실측)으로 만들어 실제 해석 함수(`kiwoom_read.parse_orderable`)를
+    지난다 — 판 돈은 예수금·`ord_alowa` 에 바로 안 들어가고 재사용 가능 금액(`tdy_reu_alowa`)으로 따로 잡힌다.
+    (12-08 까지는 여기서 판 돈까지 든 현금을 그대로 돌려줘 '살 수량 0' 결함을 못 잡았다.)"""
 
     def __init__(self, hold, cash=45_577.0, px=None, reject=(), unknown=(), no_fill=(), mid_none=False):
         self.q = dict(hold)
         self.cash = cash
+        self.reuse = 0.0                          # 판 돈(결제 전) — 키움은 예수금과 따로 센다
         self.px = dict(PX if px is None else px)
         self.reject, self.unknown, self.no_fill = set(reject), set(unknown), set(no_fill)
         self.mid_none = mid_none
@@ -68,8 +73,15 @@ class Broker:
     async def price(self, code):
         return self.px.get(code)
 
+    def kt00010(self) -> dict:
+        """12-09 15:35 실응답과 같은 칸: ord_alowa = 예수금(entr) · tdy_reu_alowa = 판 돈 · profa_100 = 둘의 합."""
+        z = lambda v: f"{int(round(max(0.0, v))):012d}"                       # noqa: E731 — 키움 제로패딩
+        entr = self.cash - self.reuse
+        return {"return_code": 0, "entr": z(entr), "ord_alowa": z(entr), "wthd_alowa": z(entr),
+                "tdy_reu_alowa": z(self.reuse), "profa_100ord_alow_amt": z(self.cash)}
+
     async def orderable(self, code, price):
-        return self.cash
+        return KR.parse_orderable(self.kt00010())[0]
 
     async def place(self, side, code, qty, price=None):
         self.events.append(("place", side, code, qty, price))
@@ -80,6 +92,8 @@ class Broker:
             amt = qty * fp
             self.q[code] = self.q.get(code, 0) + (qty if side == "buy" else -qty)
             self.cash += (-amt - F.fee_won(amt)) if side == "buy" else (amt - F.fee_won(amt))
+            if side == "sell":
+                self.reuse += amt - F.fee_won(amt)
             self.placed.append((self.day, self.tm, side, code, qty, fp))
         if (side, code) in self.unknown:
             return {"success": False, "unknown": True}
@@ -241,6 +255,26 @@ def test_first_close_funds_from_i3_buys_at_close_and_i3_sees_declared_outflow(p)
     # 다시 돌려도 두 번 사지 않는다
     r2, _ = _close(p, b, d2 + "T15:05:00")
     assert "skip" in r2 and len(_places(b)) == 2
+
+
+def test_same_day_sale_proceeds_count_for_buying(p):
+    """★ 12-09 사고 — 실험 몫 첫날 488770 4주를 팔아 몫을 마련했는데 15:21 매수가 '살 수량 0'. 키움 kt00010 `ord_alowa`
+    는 예수금 45,577원뿐이고 판 돈 425,612원은 `tdy_reu_alowa` 에 따로 있었다(증거금 100% 주문가능 471,189원).
+    I3 도 같다 — 머니마켓 → KODEX200 으로 바꾸는 날 08:50 에 판 돈으로 09:05 에 산다. 둘 다 판 돈으로 살 수 있어야 한다."""
+    real = {"entr": "000000045577", "ord_alowa": "000000045577", "wthd_alowa": "000000045577",
+            "tdy_reu_alowa": "000000425612", "pred_reu_alowa": "000000000000",
+            "profa_100ord_alow_amt": "000000471189", "d2entra": "000000471257", "return_code": 0}
+    assert KR.parse_orderable(real)[0] == 471_189.0                           # 12-09 15:35 실응답
+    # I3 전환일: 34주 시장가 매도 → 판 돈으로 KODEX200 지정가
+    b = Broker({K.CASH: 34})
+    p.i3.write_text(json.dumps({"pending": {"decided_on": "2026-12-09", "w": 1.0, "reason": "t"}, "w": 0.0}),
+                    encoding="utf-8")
+    t = run(IL.phase_trade(b, Notes(), datetime(2026, 12, 10, 8, 50, 30), {K.BASE: PX[K.BASE], K.CASH: PX[K.CASH]},
+                           p.i3, p.i3_events, dry_run=False))
+    assert _places(b, "sell") == [("place", "sell", K.CASH, 34, None)]
+    buy = t["buys"][K.BASE]
+    assert buy["cash"] > 3_600_000                         # 판 돈 포함(ord_alowa 로 읽으면 45,577원 → 0주)
+    assert buy["qty"] == buy["planned"] >= 40 and _places(b, "buy") == [("place", "buy", K.BASE, buy["qty"], buy["limit"])]
 
 
 # ─── 다음 날 아침: 시가 매도 → I3 매매 → 정산 ────────────────────────────────

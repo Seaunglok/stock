@@ -97,8 +97,32 @@ def test_orderable_without_field_is_none_not_zero(fake_kiwoom):
     _, _, answers = fake_kiwoom
     answers.append(({"return_code": 0, "return_msg": "정상"}, None))
     cash, r = run(KR.orderable_amount("488770", 107200))
-    assert cash is None and r.status == "fail" and "ord_alowa" in r.why()
+    assert cash is None and r.status == "fail" and "ord_alowa" in r.why() and "profa_100ord_alow_amt" in r.why()
     assert KR.won(106950.0) == "106950" and KR.won(None) is None
+
+
+# 12-09 15:35 실응답(TIGER 200 지정가 82,600 — 계좌번호 칸 없음). 488770 4주를 그날 판 뒤.
+REAL_KT00010_1209 = {
+    "entr": "000000045577", "ord_alowa": "000000045577", "wthd_alowa": "000000045577", "nxdy_wthd_alowa": "000000045577",
+    "tdy_reu_alowa": "000000425612", "pred_reu_alowa": "000000000000", "d2entra": "000000471257",
+    "profa_100ord_alow_amt": "000000471189", "profa_100ord_alowq": "0000000000", "repl_amt": "000002818930",
+    "return_code": 0, "return_msg": "주문/인출가능금액 시뮬레이션 조회완료하였습니다."}
+
+
+def test_orderable_counts_same_day_sale_proceeds(fake_kiwoom, caplog):
+    """★ 12-09 사고 — `ord_alowa`(주문가능현금)는 예수금뿐이라 그날 판 돈이 빠진다: 실험 몫 첫날 488770 4주를 팔고 15:21 에
+    TIGER 200 을 사려니 45,577원 → 0주. 증거금 100% 주문가능금액(현금만 · 미수 없음) = 예수금 + 판 돈 = 471,189원을 쓴다.
+    실제 연결 객체(`i3_live.KiwoomBroker`)까지 — 그 칸이 없는 응답은 옛 값(적게 잡을 뿐)으로 읽고 경고를 남긴다."""
+    import i3_live as LV
+    _, _, answers = fake_kiwoom
+    answers.append((dict(REAL_KT00010_1209), None))
+    assert run(LV.KiwoomBroker().orderable("102110", 82600)) == 471_189.0
+    assert KR.parse_orderable(REAL_KT00010_1209) == (471_189.0, "")
+    old = {k: v for k, v in REAL_KT00010_1209.items() if not k.startswith("profa_")}
+    answers.append((old, None))
+    with caplog.at_level("WARNING", logger="kiwoom_read"):
+        cash, r = run(KR.orderable_amount("102110", 82600))
+    assert cash == 45_577.0 and r.ok and "profa_100ord_alow_amt" in caplog.text
 
 
 def test_live_market_and_broker_keep_the_cause(monkeypatch):

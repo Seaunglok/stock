@@ -29,7 +29,9 @@
   --phase fund --amount +원  몫 넣기 예약(다음 마감 단계가 488770 매도로 마련) · -원 = 몫 현금을 I3 로 돌려줌(즉시, 장부만)
   --phase status
 안전장치: EXP_DRY_RUN(코드 기본 true — 주문 안 보냄) · EXP_HALT=true(또는 I3_HALT=true)면 주문 안 함 · 계좌 조회 실패는 중단 ·
-  응답 불명 주문은 재전송하지 않는다(잔고로 확인) · 몫 마련 매도가 확인돼야 산다 · 아침 매도가 안 된 ETF 가 남아 있으면 그날 사지
+  응답 불명 주문은 재전송하지 않는다(잔고로 확인) · 종가 매수가 키움에 **확실히 거부**(return_code≠0 — 주문번호 없음)되면
+  20초 뒤 현재가·주문가능금액을 다시 읽어 **한 번만** 다시 낸다(12-10 사고 — 거부 사유는 알림·장부 메모에) ·
+  몫 마련 매도가 확인돼야 산다 · 아침 매도가 안 된 ETF 가 남아 있으면 그날 사지
   않는다 · 주문을 낸 뒤 장부에 옮기기 전(unsettled)엔 I3 판단이 멈춘다(`exp_ledger`) — `--phase settle` 뒤 I3 판단 재실행 ·
   체결가를 못 읽으면 잔고 변화 × 기준가로 추정하고 critical(HTS 확인).
 """
@@ -69,6 +71,7 @@ FUND_CODE = K.CASH                # 몫 마련 = I3 현금 자리(머니마켓) 
 FUND_PAD = 0.002                  # 마련 수량 = ceil(금액 × 1.002 ÷ 현재가) — 체결가가 조금 낮아도 모자라지 않게
 FUND_SETTLE_S = 20.0              # 마련 매도(장중 시장가) 뒤 잔고로 확인하기까지
 SETTLE_PAD_S = 15.0               # 체결 시각(09:00 · 15:30) 뒤 잔고·체결내역 대조까지 여유
+BUY_RETRY_S = 20.0                # 종가 매수가 확실히 거부되면 다시 한 번 내기까지(12-10 — 동시호가 15:20~15:30 안)
 MAX_EARLY_WAIT = timedelta(hours=2)   # 마감 단계가 묻는 시각보다 일찍 돌았을 때 기다리는 한도(장 시간이 바뀐 날)
 DECLARED_ON = "2026-12-07"
 RULE_ON = "2026-12-08"            # 종가매매로 바꾼 날(첫 매매 전)
@@ -239,8 +242,10 @@ async def settle(st: dict, broker: IL.Broker, notify: IL.Notifier, now: datetime
         out.update(sold=sold, left=left, proceeds=round(proceeds), night_pnl=None if pnl is None else round(pnl))
         if left:
             st["position"] = {**pos, "qty": sum(left.values()), "code": next(iter(left)), "left_after_open": day}
+            why = "; ".join(f"{NAMES.get(c, c)}: {w}" for c, w in (u.get("reasons") or {}).items())
             await notify(f"⚠️ [실험] {day} 아침 매도가 다 안 됐다 — 남은 {', '.join(f'{NAMES[c]} {q}주' for c, q in left.items())}"
-                         f"(주문 {u.get('status')}). 재전송 안 함 · 오늘 종가에 사지 않는다 — HTS 확인", critical=True)
+                         f"(주문 {u.get('status')}{' — ' + why if why else ''}). 재전송 안 함 · 오늘 종가에 사지 않는다 — HTS 확인",
+                         critical=True)
         else:
             st.pop("position", None)
         st["last_open"] = {"date": day, **{k: v for k, v in out.items() if k not in ("kind", "date")}}
@@ -290,11 +295,16 @@ async def _sell_all(st: dict, broker: IL.Broker, hold: list[dict], now: datetime
     st["unsettled"] = {"kind": XL.OPEN_SELL, "date": today, "at": _hms(now), "before": qty, "ref": px, "late": late,
                        "status": "sending"}
     XL.save(st, path)                             # 주문 전에 적는다 — 주문 뒤 죽어도 '정산 전'이 남는다
-    results = []
+    results, reasons = [], {}
     for c, q in sells.items():
-        results.append([c, q, IL.order_status(await broker.place("sell", c, q))])
+        resp = await broker.place("sell", c, q)
+        results.append([c, q, IL.order_status(resp)])
+        if IL.order_reason(resp):
+            reasons[c] = IL.order_reason(resp)          # 12-10 — 거부·불명 사유(남은 보유 알림에 싣는다)
     st["unsettled"]["status"] = ",".join(r[2] for r in results)
     st["unsettled"]["orders"] = results
+    if reasons:
+        st["unsettled"]["reasons"] = reasons
     XL.save(st, path)
     return {"sells": results}
 
@@ -406,6 +416,57 @@ async def _record_day(st: dict, path: Path, hist: Path, today: str, final: bool 
         XL.save(st, path)
     _append_hist(hist, row)
     return row
+
+
+async def _send_buy(u: dict, st: dict, path: Path, broker: IL.Broker, notify: IL.Notifier, pause: Pause,
+                    tcode: str, avail: float) -> None:
+    """종가 매수 주문 — u['buy'] 에 status·reason 을 남긴다(12-10 사고: 거부 사유를 버렸다).
+
+    키움이 **확실히 거부**(`order_status` rejected — return_code≠0 · 보내기 전 점검 실패 · HTTP 4xx, 주문번호 없음)했으면 주문이
+    없으니 `BUY_RETRY_S` 뒤 현재가·주문가능금액을 다시 읽어 **한 번만** 다시 낸다(동시호가 15:20~15:30 안). 첫 주문은 u['buy']['first'].
+    응답 불명(unknown)은 다시 내지 않는다 — 키움이 받았을 수 있다(잔고 대조)."""
+    b = u["buy"]
+    resp = await broker.place("buy", tcode, b["qty"], b["limit"])
+    b.update(status=IL.order_status(resp), reason=IL.order_reason(resp))
+    XL.save(st, path)
+    if b["status"] == "rejected":
+        b["first"] = {k: b[k] for k in ("qty", "limit", "cur", "status", "reason")}
+        await notify(f"⚠️ [실험] 종가 매수 {NAMES[tcode]} {b['qty']}주(지정가 {b['limit']:,}) 거부 — {b['reason'] or '사유 없음'} · "
+                     f"{BUY_RETRY_S:.0f}초 뒤 한 번 다시", critical=True)
+        await pause(BUY_RETRY_S)
+        cur = await broker.price(tcode)
+        lim = IL.limit_price(cur) if cur and cur > 0 else 0
+        ok_cash = await broker.orderable(tcode, lim) if lim else None
+        q = min(IL.affordable(avail, lim), IL.affordable(ok_cash, lim)) if ok_cash is not None and lim else 0
+        if q > 0:
+            b.update(qty=q, limit=lim, cur=cur, orderable=round(ok_cash), status="sending", reason="", retry=True)
+            XL.save(st, path)                     # 다시 내기 전에 적는다
+            resp = await broker.place("buy", tcode, q, lim)
+            b.update(status=IL.order_status(resp), reason=IL.order_reason(resp))
+        else:
+            b["retry"] = f"못 냄 — 현재가 {cur} · 주문가능 {ok_cash} · 수량 0"
+        XL.save(st, path)
+    if b["status"] == "unknown":
+        await notify(f"⚠️ [실험] 종가 매수 {NAMES[tcode]} {b['qty']}주 응답 불명 — 재전송 안 함, 잔고로 확인"
+                     + (f" · {b['reason']}" if b.get("reason") else ""), critical=True)
+    elif b["status"] == "rejected":
+        head = "또 거부" if b.get("retry") is True else f"다시 못 냄({b.get('retry')})"
+        await notify(f"⛔ [실험] 종가 매수 {NAMES[tcode]} {head} — {b.get('reason') or b['first'].get('reason') or '사유 없음'} · "
+                     f"오늘 매수 없음(현금). 사유를 보고 고친다", critical=True)
+
+
+def _buy_note(b: dict, bought: int) -> str:
+    """장부 메모 — 거부·불명·미체결을 가른다(12-10 전엔 거부도 '체결 없음(종가가 지정가 위?)'로 적혔다)."""
+    first = (b.get("first") or {}).get("reason") or "사유 없음"
+    if bought:
+        return f"매수(첫 주문 거부 — {first} · 다시 주문)" if b.get("first") else ""
+    if b.get("status") == "rejected":
+        if b.get("retry") is True:
+            return f"주문 거부 2번 — {b.get('reason') or first}"
+        return f"주문 거부 — {b.get('reason') or first}"
+    if b.get("status") == "unknown":
+        return "응답 불명 — 체결 없음(잔고 대조)"
+    return "체결 없음(종가가 지정가 위?)"
 
 
 async def phase_close(market: IL.Market, broker: IL.Broker, notify: IL.Notifier, now: datetime,
@@ -521,14 +582,16 @@ async def phase_close(market: IL.Market, broker: IL.Broker, notify: IL.Notifier,
         u["fund"] = {"k": fund_k, "before": fund_have, "ref": fund_px, "amount": float(funding["amount"]),
                      "memo": funding.get("memo", ""), "status": "sending"}
         XL.save(st, path)
-        u["fund"]["status"] = IL.order_status(await broker.place("sell", FUND_CODE, fund_k))   # 장중 시장가
+        resp = await broker.place("sell", FUND_CODE, fund_k)                                  # 장중 시장가
+        u["fund"]["status"], u["fund"]["reason"] = IL.order_status(resp), IL.order_reason(resp)
         XL.save(st, path)
         await pause(FUND_SETTLE_S)
         mid = await broker.holdings()
         fund_done = (mid is not None and u["fund"]["status"] != "rejected"
                      and fund_have - _qty_of(mid, FUND_CODE) >= fund_k)
         if not fund_done:
-            await notify(f"⚠️ [실험] 몫 마련 매도(488770 {fund_k}주)가 확인되지 않아 매수 안 함 — 결과 {u['fund']['status']} · "
+            await notify(f"⚠️ [실험] 몫 마련 매도(488770 {fund_k}주)가 확인되지 않아 매수 안 함 — 결과 {u['fund']['status']}"
+                         + (f"({u['fund']['reason']})" if u["fund"]["reason"] else "") + " · "
                          f"잔고 {'조회 실패' if mid is None else _qty_of(mid, FUND_CODE)}. 몫은 마련 대기 그대로", critical=True)
     avail = cash + ((float(funding["amount"]) - F.fee_won(fund_k * fund_px)) if fund_done else 0.0)
     buy_note = ""
@@ -552,11 +615,7 @@ async def phase_close(market: IL.Market, broker: IL.Broker, notify: IL.Notifier,
                 u["buy"] = {"code": tcode, "qty": q, "limit": lim, "cur": cur, "avail": round(avail),
                             "orderable": round(ok_cash), "status": "sending"}
                 XL.save(st, path)
-                u["buy"]["status"] = IL.order_status(await broker.place("buy", tcode, q, lim))
-                XL.save(st, path)
-                if u["buy"]["status"] != "ok":
-                    await notify(f"⚠️ [실험] 종가 매수 {NAMES[tcode]} {q}주 {u['buy']['status']}"
-                                 + (" — 재전송 안 함, 잔고로 확인" if u["buy"]["status"] == "unknown" else ""), critical=True)
+                await _send_buy(u, st, path, broker, notify, pause, tcode, avail)
                 await sleep_until(ses.close_settle_at)     # 종가 체결(15:30) 뒤 대조
                 await pause(SETTLE_PAD_S)
     r = await settle(st, broker, notify, now, path, events, fills_path, i3_state)
@@ -565,8 +624,8 @@ async def phase_close(market: IL.Market, broker: IL.Broker, notify: IL.Notifier,
     st = XL.load(path)
     pos = st.get("position") or {}
     bought = pos.get("qty") if pos.get("date") == today else 0
-    if u.get("buy") and not bought and not buy_note:
-        buy_note = "체결 없음(종가가 지정가 위?)"
+    if u.get("buy") and not buy_note:
+        buy_note = _buy_note(u["buy"], bought)
     row = await _record_day(st, path, hist, today, **base, buy_qty=bought or 0, buy_price=pos.get("price") or "",
                             note=buy_note or ("몫 마련 + 매수" if r.get("fund_done") else "매수"))
     lo = st.get("last_open") or {}

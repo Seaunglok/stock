@@ -365,16 +365,41 @@ def affordable(cash: float, limit: int, fee_buf: float = FEE_BUF) -> int:
     return int(cash // (limit * (1 + fee_buf))) if cash > 0 and limit > 0 else 0
 
 
+# 키움에 닿았는지 모르는 실패의 표지(12-10) — 키움 클라이언트 '주문 응답 불명'(통신 예외·5xx, 재전송 안 함) ·
+# 옛 클라이언트 'API request failed after N attempts' · MCP 도메인의 'Unexpected error'.
+_UNKNOWN_HINTS = ("응답 불명", "API request failed after", "Unexpected error")
+
+
 def order_status(resp: Any) -> str:
     """'ok' | 'rejected' | 'unknown'. success:true 라도 return_code≠0 이면 거부
-    (trend_kiwoom_io._order_accepted 와 같은 규칙 — 8005 유령 포지션 사고)."""
+    (trend_kiwoom_io._order_accepted 와 같은 규칙 — 8005 유령 포지션 사고).
+    12-10: success:false 중 키움에 닿았는지 모르는 실패(`_UNKNOWN_HINTS`)는 **불명** — 재전송하지 않고 잔고로 확인한다.
+    전엔 전부 거부로 셌다(받았을지 모르는 주문을 '없음'으로). 보내기 전 점검 실패 · HTTP 4xx · 키움 return_code≠0 은 거부."""
     if isinstance(resp, dict) and resp.get("unknown"):
         return "unknown"
-    if not isinstance(resp, dict) or resp.get("success") is False:
+    if not isinstance(resp, dict):
         return "rejected"
+    if resp.get("success") is False:
+        err = str(resp.get("error") or "")
+        return "unknown" if any(h in err for h in _UNKNOWN_HINTS) else "rejected"
     d = resp.get("data", resp)
     rc = d.get("return_code") if isinstance(d, dict) else None
     return "ok" if rc in (0, "0", None) else "rejected"
+
+
+def order_reason(resp: Any) -> str:
+    """주문 응답에서 사람이 읽을 사유(300자) — 키움 거부면 '[return_code] return_msg', MCP·통신 실패면 error, 정상이면 ''.
+    12-10 실험 몫 종가 매수 거부 때 이 문구를 버려 원인을 못 찾았다 — 알림·장부에 같이 싣는다."""
+    if not isinstance(resp, dict):
+        return f"응답 모양 이상: {str(resp)[:160]}"
+    if resp.get("success") is False or resp.get("unknown"):
+        return str(resp.get("error") or "사유 없음")[:300]
+    d = resp.get("data", resp)
+    if isinstance(d, dict):
+        rc = d.get("return_code")
+        if rc not in (0, "0", None):
+            return f"[{rc}] {d.get('return_msg') or ''}".strip()[:300]
+    return ""
 
 
 async def _alert_missed_window(notify: Notifier, state_path: Path, now: datetime, today: str,
@@ -488,14 +513,19 @@ async def phase_trade(broker: Broker, notify: Notifier, now: datetime, prices: d
                 continue
             rec["results"].append([side, code, qty, await broker.place(side, code, qty, lim)])
         status = [(s, c, q, order_status(r)) for s, c, q, r in rec["results"]]
+        why = {f"{s} {c}": order_reason(r) for s, c, q, r in rec["results"] if order_reason(r)}   # 12-10 — 사유를 남긴다
+        if why:
+            rec["reasons"] = why
         unknown = [x for x in status if x[3] == "unknown"]
         rejected = [x for x in status if x[3] == "rejected"]
+
+        def _items(xs):
+            return ", ".join(f"{s} {c} {q}주" + (f"({why[f'{s} {c}']})" if f"{s} {c}" in why else "") for s, c, q, _ in xs)
         if unknown:
-            await notify(f"⚠️ [I3] 응답 불명 주문 {len(unknown)}건 — 재전송 안 함, 잔고로 확인 필요: "
-                         + ", ".join(f"{s} {c} {q}주" for s, c, q, _ in unknown), critical=True)
+            await notify(f"⚠️ [I3] 응답 불명 주문 {len(unknown)}건 — 재전송 안 함, 잔고로 확인 필요: " + _items(unknown),
+                         critical=True)
         if rejected:
-            await notify(f"⚠️ [I3] 거부된 주문 {len(rejected)}건: "
-                         + ", ".join(f"{s} {c} {q}주" for s, c, q, _ in rejected), critical=True)
+            await notify(f"⚠️ [I3] 거부된 주문 {len(rejected)}건: " + _items(rejected), critical=True)
         # 매매 후 잔고 대조 — 보낸 주문(거부 제외)이 다 체결됐으면 나올 보유와 비교. 재전송은 하지 않는다.
         expect = {c: cur.get(c, 0) for c in (K.BASE, K.CASH)}
         for s, c, q, stt in status:
@@ -551,6 +581,7 @@ async def phase_trade(broker: Broker, notify: Notifier, now: datetime, prices: d
         lines = " · ".join(
             f"{'매도' if s == 'sell' else '매수'} {c} {q}주"
             + (f"(지정가 {rec['buys'][c]['limit']:,})" if s == "buy" else "(시장가)") + f" {order_status(r)}"
+            + (f"({order_reason(r)[:80]})" if order_reason(r) else "")
             for s, c, q, r in rec["results"]) or "주문 없음"
     filled = [f"{x['code']} {x['fill_qty']}주 @{x['fill_price']:,.0f}"
               + (f"({x['slippage_bp']:+.1f}bp)" if x.get("slippage_bp") is not None else "")
@@ -632,10 +663,15 @@ class KiwoomBroker:
         try:
             async with MCPManager({"trading-domain": TRADING_URL}) as mcp:
                 raw = await asyncio.wait_for(mcp.call_tool(tool, args), timeout=10.0)
-            return json.loads(raw) if isinstance(raw, str) else raw
+            resp = json.loads(raw) if isinstance(raw, str) else raw
         except Exception as e:
             log.error("[ORDER] %s %s %d주 응답 불명(재전송 안 함): %s", side, code, qty, e)
-            return {"success": False, "unknown": True, "error": f"주문 응답 불명: {e}"}
+            return {"success": False, "unknown": True, "error": f"주문 응답 불명: {type(e).__name__}: {e}"}
+        stt = order_status(resp)
+        if stt != "ok":           # 12-10 — 거부·불명 사유를 버리지 않는다(부르는 쪽도 알림·장부에 싣는다)
+            log.warning("[ORDER] %s %s %d주%s → %s: %s", side, code, qty, f" @{price:,}" if price else "", stt,
+                        order_reason(resp))
+        return resp
 
     async def executions(self, day):
         """그날 체결내역 원응답(ka10076) — 체결가 기록용. 실패는 호출자가 '파싱 실패'로 남긴다."""

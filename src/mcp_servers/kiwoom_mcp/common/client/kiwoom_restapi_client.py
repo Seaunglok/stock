@@ -30,6 +30,12 @@ from src.mcp_servers.kiwoom_mcp.common.constants import (
 
 logger = logging.getLogger(__name__)
 
+# 주문 API — 한 번만 보낸다(2026-12-10). 통신 예외·5xx 에 다시 보내면 키움이 이미 받았는데 응답만 늦은 주문을 두 번 낸다
+# (MCP 를 부르는 쪽 `i3_live.KiwoomBroker.place` 는 10초에 끊고 '응답 불명'으로 잔고 대조에 맡기지만, 이 클라이언트는 서버 안에서
+# 60초 × 3번을 계속 돌았다). 예외·5xx → ORDER_UNKNOWN(재전송 안 함) · 4xx → ORDER_REJECTED · 401·본문 토큰 무효만 한 번 더
+# (인증 전이라 처리되지 않은 주문). `tests/test_order_client.py`.
+ORDER_API_IDS = frozenset({"kt10000", "kt10001", "kt10002", "kt10003"})
+
 
 class KiwoomAPIError(Exception):
     """키움 API 에러"""
@@ -353,7 +359,8 @@ class KiwoomRESTAPIClient:
             app_secret=self.app_secret,
         )
 
-        # 재시도 로직
+        # 재시도 로직 — 주문은 통신 예외·5xx 에 다시 보내지 않는다(ORDER_API_IDS)
+        is_order = api_id in ORDER_API_IDS
         last_error = None
         token_refreshed = False
         for attempt in range(self.max_retries):
@@ -388,14 +395,24 @@ class KiwoomRESTAPIClient:
 
             except httpx.HTTPStatusError as e:
                 last_error = e
-                if e.response.status_code == 401:
-                    # 토큰 만료시 재발급 후 재시도
+                code = e.response.status_code
+                if code == 401:
+                    # 토큰 만료시 재발급 후 재시도 (주문도 — 인증 전이라 처리되지 않았다)
                     logger.warning("Token expired, refreshing...")
                     self._access_token = None
                     token = await self._get_access_token()
                     headers["authorization"] = f"Bearer {token}"
                     continue
-                elif e.response.status_code >= 500 and attempt < self.max_retries - 1:
+                if is_order:
+                    body = (e.response.text or "")[:200]
+                    detail = {"api_id": api_id, "endpoint": endpoint, "status": code}
+                    if code >= 500:
+                        logger.error("[%s] 주문 응답 불명(HTTP %s) — 재전송 안 함: %s", api_id, code, body)
+                        raise KiwoomAPIError(f"주문 응답 불명(HTTP {code} — 재전송 안 함): {body}",
+                                             "ORDER_UNKNOWN", detail) from e
+                    logger.error("[%s] 주문 거부(HTTP %s): %s", api_id, code, body)
+                    raise KiwoomAPIError(f"주문 거부(HTTP {code}): {body}", "ORDER_REJECTED", detail) from e
+                if code >= 500 and attempt < self.max_retries - 1:
                     # 서버 에러시 재시도
                     await asyncio.sleep(2**attempt)
                     continue
@@ -403,6 +420,11 @@ class KiwoomRESTAPIClient:
                     break
             except Exception as e:
                 last_error = e
+                if is_order:
+                    # 키움이 받았는지 모른다(타임아웃 · 연결 끊김 · 응답 해석 실패) — 다시 보내면 두 번 산다
+                    logger.error("[%s] 주문 응답 불명 — 재전송 안 함: %s: %s", api_id, type(e).__name__, e)
+                    raise KiwoomAPIError(f"주문 응답 불명(재전송 안 함): {type(e).__name__}: {e}",
+                                         "ORDER_UNKNOWN", {"api_id": api_id, "endpoint": endpoint}) from e
                 if attempt < self.max_retries - 1:
                     await asyncio.sleep(2**attempt)
                     continue

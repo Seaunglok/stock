@@ -50,12 +50,15 @@ class Broker:
     지난다 — 판 돈은 예수금·`ord_alowa` 에 바로 안 들어가고 재사용 가능 금액(`tdy_reu_alowa`)으로 따로 잡힌다.
     (12-08 까지는 여기서 판 돈까지 든 현금을 그대로 돌려줘 '살 수량 0' 결함을 못 잡았다.)"""
 
-    def __init__(self, hold, cash=45_577.0, px=None, reject=(), unknown=(), no_fill=(), mid_none=False):
+    REJECT_MSG = "[2000](800033:테스트 거부 사유)"
+
+    def __init__(self, hold, cash=45_577.0, px=None, reject=(), unknown=(), no_fill=(), mid_none=False, reject_once=()):
         self.q = dict(hold)
         self.cash = cash
         self.reuse = 0.0                          # 판 돈(결제 전) — 키움은 예수금과 따로 센다
         self.px = dict(PX if px is None else px)
         self.reject, self.unknown, self.no_fill = set(reject), set(unknown), set(no_fill)
+        self.reject_once = set(reject_once)       # 첫 주문만 거부(일시 거부 — 다시 내면 받는다)
         self.mid_none = mid_none
         self.placed, self.events = [], []
         self.exec_fail = False
@@ -85,8 +88,9 @@ class Broker:
 
     async def place(self, side, code, qty, price=None):
         self.events.append(("place", side, code, qty, price))
-        if (side, code) in self.reject:
-            return {"success": True, "data": {"return_code": 1, "return_msg": "거부"}}
+        if (side, code) in self.reject or (side, code) in self.reject_once:
+            self.reject_once.discard((side, code))
+            return {"success": True, "data": {"return_code": 20, "return_msg": self.REJECT_MSG}}   # 키움 업무 거부 모양
         if (side, code) not in self.no_fill:
             fp = (price - 5) if price else self.px[code]
             amt = qty * fp
@@ -398,7 +402,7 @@ def test_funding_sell_rejected_means_no_buy_and_no_i3_outflow(p):
     assert not _places(b, "buy")
     st = _st(p)
     assert st["funding"]["status"] == "pending" and st["cash"] == 0 and st["capital"] == 0 and "unsettled" not in st
-    assert not p.i3.exists() and any("마련 매도" in m for m in notes.crit())
+    assert not p.i3.exists() and any("마련 매도" in m and Broker.REJECT_MSG in m for m in notes.crit())   # 사유까지
 
 
 def test_funding_waits_when_i3_has_untraded_plan(p):
@@ -418,6 +422,62 @@ def test_unknown_buy_is_not_resent_and_ledger_uses_holdings(p):
     lim = IL.limit_price(PX[X.LONG])
     assert _st(p)["position"]["qty"] == 4
     assert _st(p)["cash"] == pytest.approx(AMOUNT - 4 * (lim - 5) - F.fee_won(4 * (lim - 5)))
+
+
+def test_rejected_close_buy_is_tried_once_more_and_the_reason_is_kept(p):
+    """★ 12-10 사고 — 15:21 KODEX 인버스 293주 지정가 1,245원이 거부됐는데 키움 사유를 버려 알림·장부엔 'rejected' 한 단어,
+    메모는 '체결 없음(종가가 지정가 위?)'로 틀리게 남았다. 키움이 확실히 거부(return_code ≠ 0 — 주문번호 없음, 12-10
+    kt00007 에 기록 없음 확인)했으면 주문이 없으니 동시호가 안에서 **한 번만** 다시 낸다(현재가·주문가능금액 다시 읽고).
+    또 거부되면 현금 그대로 · 사유는 알림 · 메모 · 장부(history)에."""
+    _seed(p, capital=AMOUNT, cash=AMOUNT)
+    b = Broker({K.CASH: 30}, cash=AMOUNT + 45_577, reject=[("buy", X.INV)])
+    notes = Notes()
+    r, clk = _close(p, b, "2026-12-10T14:50:00", ask=asker(-1, 53), notes=notes)
+    buys = _places(b, "buy")
+    assert len(buys) == 2 and buys[0] == buys[1]                              # 딱 한 번 더(같은 값이면 같은 주문)
+    assert ("pause", X.BUY_RETRY_S) in clk.calls
+    assert clk.calls.index(("pause", X.BUY_RETRY_S)) < clk.calls.index(("until", "15:31:00"))   # 동시호가 안
+    st = _st(p)
+    assert "position" not in st and st["cash"] == AMOUNT and "unsettled" not in st
+    assert "주문 거부" in r["note"] and Broker.REJECT_MSG in r["note"] and "체결 없음" not in r["note"]
+    assert Broker.REJECT_MSG in st["last_close"]["note"]
+    crit = notes.crit()
+    assert any("다시" in m and Broker.REJECT_MSG in m for m in crit)           # 첫 거부 알림 — 사유와 다시 낸다는 말
+    assert any("또 거부" in m and Broker.REJECT_MSG in m for m in crit)
+    assert Broker.REJECT_MSG in notes.msgs[-1][1]                               # 마감 알림에도
+
+
+def test_close_buy_rejected_once_then_accepted(p):
+    """일시 거부(다시 내면 받는다) — 두 번째 주문이 체결돼 장부에 그대로, 메모에 첫 거부 사유가 남는다."""
+    _seed(p, capital=AMOUNT, cash=AMOUNT)
+    b = Broker({K.CASH: 30}, cash=AMOUNT + 45_577, reject_once=[("buy", X.INV)])
+    notes = Notes()
+    r, _ = _close(p, b, "2026-12-10T14:50:00", ask=asker(-1, 53), notes=notes)
+    lim = IL.limit_price(PX[X.INV])
+    q = IL.affordable(AMOUNT, lim)
+    assert len(_places(b, "buy")) == 2 and r["buy_qty"] == q > 0
+    st = _st(p)
+    assert st["position"]["code"] == X.INV and st["position"]["qty"] == q
+    assert st["cash"] == pytest.approx(AMOUNT - q * (lim - 5) - F.fee_won(q * (lim - 5)))
+    assert "첫 주문 거부" in r["note"] and Broker.REJECT_MSG in r["note"]
+
+
+def test_unknown_close_buy_is_never_retried(p):
+    """응답 불명은 다시 내지 않는다(키움이 받았을 수 있다) — 거부 재시도와 섞이지 않게."""
+    _seed(p, capital=AMOUNT, cash=AMOUNT)
+    b = Broker({K.CASH: 30}, cash=AMOUNT + 45_577, unknown=[("buy", X.INV)])
+    _close(p, b, "2026-12-10T14:50:00", ask=asker(-1, 53))
+    assert len(_places(b, "buy")) == 1
+
+
+def test_open_sell_rejection_reason_reaches_the_alert(p):
+    """아침 매도가 거부돼 ETF 가 남으면 — '남았다' 알림에 키움 사유."""
+    _seed(p, capital=AMOUNT, cash=0.0, position=_pos(X.LONG, 4, day="2026-12-10"))
+    b = Broker({X.LONG: 4, K.CASH: 30}, reject=[("sell", X.LONG)])
+    _open(p, b, "2026-12-11T08:50:00")
+    notes = Notes()
+    _settle(p, b, "2026-12-11T09:00:50", notes=notes)
+    assert any("다 안 됐다" in m and Broker.REJECT_MSG in m for m in notes.crit())
 
 
 def test_close_buy_not_filled_keeps_cash(p):

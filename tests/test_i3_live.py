@@ -629,6 +629,10 @@ def test_success_true_with_nonzero_return_code_is_rejected(paths):
     assert any(c and "거부" in m for c, m in notes.msgs)
     st = json.loads(paths[0].read_text(encoding="utf-8"))
     assert ["buy", K.BASE, st["last_trade"]["buys"][K.BASE]["qty"], "rejected"] in st["last_trade"]["results"]
+    # ★ 12-10 — 거부 사유(키움 return_code·return_msg)를 버리지 않는다: 알림 · 장부 · 매매 알림 줄
+    assert any(c and "[8005] 토큰 무효" in m for c, m in notes.msgs)
+    assert st["last_trade"]["reasons"] == {f"buy {K.BASE}": "[8005] 토큰 무효"}
+    assert "[8005] 토큰 무효" in notes.msgs[-1][1]
 
 
 def test_order_status():
@@ -638,6 +642,23 @@ def test_order_status():
     assert LV.order_status({"success": False, "error": "x"}) == "rejected"
     assert LV.order_status({"success": False, "unknown": True}) == "unknown"
     assert LV.order_status("garbage") == "rejected"
+    # 12-10 — 키움에 닿았는지 모르는 실패는 거부가 아니라 불명(재전송 금지 · 잔고 대조). 보내기 전 점검 실패는 거부.
+    assert LV.order_status({"success": False, "error": "주문 응답 불명(재전송 안 함): ReadTimeout: timed out"}) == "unknown"
+    assert LV.order_status({"success": False, "error": "API request failed after 3 attempts: ReadTimeout('')"}) == "unknown"
+    assert LV.order_status({"success": False, "error": "Unexpected error: boom"}) == "unknown"
+    assert LV.order_status({"success": False, "error": "주문 위험 관리 실패: 최대 주문 금액 초과"}) == "rejected"
+    assert LV.order_status({"success": False, "error": "주문 거부(HTTP 429): 허용된 요청 개수를 초과"}) == "rejected"
+
+
+def test_order_reason_keeps_kiwoom_message():
+    assert LV.order_reason({"success": True, "data": {"return_code": 0, "ord_no": "1"}}) == ""
+    assert LV.order_reason({"success": True, "data": {"return_code": 20, "return_msg": "[2000](571489:주문가능금액을 초과합니다)"}}) \
+        == "[20] [2000](571489:주문가능금액을 초과합니다)"
+    assert LV.order_reason({"success": False, "error": "주문 위험 관리 실패: x"}) == "주문 위험 관리 실패: x"
+    assert LV.order_reason({"success": False, "unknown": True, "error": "주문 응답 불명: TimeoutError"}) == "주문 응답 불명: TimeoutError"
+    assert LV.order_reason({"success": False}) == "사유 없음"
+    assert LV.order_reason("garbage").startswith("응답 모양 이상")
+    assert len(LV.order_reason({"success": False, "error": "x" * 1000})) <= 300
 
 
 def test_unknown_order_is_not_resent_and_alerts(paths):

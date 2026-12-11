@@ -15,7 +15,12 @@
   하루 한 번(결과 파일이 있으면 안 함) · 주문은 종목마다 1주 한 번.
 이 점검은 그날 장중 경로만 본다 — 동시호가(15:20~15:30) 주문이 원인이면 여기선 받아진다(그땐 15:21 거부 사유 알림으로 가른다).
 
-실행: 예약작업 OrderProbe(scripts\\order_probe.cmd, 12-11 10:00 한 번) · 수동 `python scripts\\order_probe.py`
+**12-11 10:30 결과**: 인버스 → 키움 거부 `509247:파생상품 ETF 거래신청 등록 후 주문이 가능합니다.`(계좌 설정 — 12-10 거부의 원인으로 보임) ·
+TIGER 200 → HTTP 502(응답 불명, 주문 내역·미체결·잔고 0 — 들어가지 않음). 옛 판정 문구가 불명을 거부로 읽어 「TIGER 200 도 거부」라고
+알렸다 → `verdict` 가 종목마다 따로 말한다. 끝의 print 가 cp949 에 죽던 것(끝 코드 1)도 고침.
+
+실행: 예약작업 OrderProbe(scripts\\order_probe.cmd, 12-11 10:30 한 번) · 수동 `python scripts\\order_probe.py`
+  같은 날 다시(거래신청 뒤 두 종목 다): `python scripts\\order_probe.py --tag 2 --each`
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 from datetime import datetime, time as dtime
 from pathlib import Path
@@ -118,11 +124,52 @@ async def _probe_one(code: str, name: str, broker: Any, cancel: Cancel, outstand
     return p
 
 
+NEED_SIGNUP = "509247"           # 키움: 「파생상품 ETF 거래신청 등록 후 주문이 가능합니다.」(12-11 10:30 인버스 점검 — 계좌 설정)
+
+
+def _accepted(p: dict) -> bool:
+    return p.get("status") == "ok" and bool(p.get("clean"))
+
+
+def verdict(probes: list[dict]) -> str:
+    """판정 — 종목마다 받아짐·거부·불명을 따로 말한다. 응답 불명은 거부가 아니다(12-11: TIGER 200 이 HTTP 502 였는데 옛 문구는
+    「TIGER 200 도 거부 — 계좌·주문 경로 문제」라고 했다)."""
+    by = {p["code"]: p for p in probes}
+    out = []
+    for code, name in CODES:
+        p = by.get(code)
+        if p is None:
+            continue
+        if _accepted(p):
+            out.append(f"{name} 장중 매수는 받아진다")
+        elif p["status"] == "rejected":
+            out.append(f"{name} 거부" + (" — 계좌에 파생상품 ETF 거래신청이 없다(영웅문4 [0723]·영웅문S# 거래신청 > ETF거래신청)"
+                                         if NEED_SIGNUP in (p.get("reason") or "") else ""))
+        elif p["status"] == "unknown":
+            out.append(f"{name} 응답 불명 — 이 종목은 판정 못 함")
+        elif p["status"] == "skip":
+            out.append(f"{name} 건너뜀")
+        else:
+            out.append(f"{name} 받아졌지만 취소 확인 안 됨")
+    inv, tig = by.get("114800"), by.get("102110")
+    if inv and tig and inv["status"] == "rejected":
+        if _accepted(tig):
+            out.append("인버스만 막혀 있다")
+        elif tig["status"] == "rejected" and NEED_SIGNUP not in (inv.get("reason") or ""):
+            out.append("TIGER 200 도 거부 — 종목이 아니라 계좌·주문 경로 문제")
+    if inv and _accepted(inv) and len(probes) == 1:
+        out.append("12-10 거부는 동시호가 주문·결제 전 돈·일시 오류 쪽(오늘 15:21 거부면 사유가 온다)")
+    return " · ".join(out) or "판정 못 함 — 결과 파일 확인"
+
+
 async def run_probe(broker: Any, cancel: Cancel, outstanding: Outstanding, orders: Orders, notify: IL.Notifier,
                     now: datetime, out_dir: Path = OUT_DIR, halt: bool = False,
-                    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> dict:
+                    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                    tag: str = "", each: bool = False) -> dict:
+    """tag 가 있으면 결과 `<날짜>-<tag>.json`(같은 날 다른 점검 — 12-11 거래신청 뒤 다시) · each 면 앞 종목이 받아져도 두 종목 다
+    (앞 종목 취소가 확인 안 되면 멈춘다)."""
     day = now.strftime("%Y-%m-%d")
-    out = Path(out_dir) / f"{day}.json"
+    out = Path(out_dir) / (f"{day}-{tag}.json" if tag else f"{day}.json")
     if out.exists():
         return {"skip": "오늘 이미 점검함"}
     if halt:
@@ -149,34 +196,31 @@ async def run_probe(broker: Any, cancel: Cancel, outstanding: Outstanding, order
         p = await _probe_one(code, name, broker, cancel, outstanding, sleep)
         res["probes"].append(p)
         log.info("[probe] %s", json.dumps({k: v for k, v in p.items() if k != "resp"}, ensure_ascii=False, default=str))
-        if p["status"] != "rejected":
+        if p["status"] in ("ok", "unknown") and not p.get("clean"):
+            break                                          # 취소가 확인 안 됐다 — 더 내지 않는다
+        if not each and p["status"] != "rejected":
             break                                          # 받아졌거나 불명·건너뜀이면 두 번째는 내지 않는다
     res["orders_kt00007"] = await orders(now.strftime("%Y%m%d"))
     AIO.write_text(out, json.dumps(res, ensure_ascii=False, indent=1, default=str))
+
+    def short(s: str | None) -> str:                       # 502 HTML 같은 긴 원문은 알림에선 줄인다(원문은 결과 파일에)
+        s = " ".join(re.sub(r"<[^>]*>", " ", s or "").split())
+        return s if len(s) <= 120 else s[:120] + "…"
 
     def line(p: dict) -> str:
         if p["status"] == "skip":
             return f"{p['name']} 건너뜀({p['reason']})"
         head = f"{p['name']}({p['code']}) 1주 지정가 {p['price']:,}원(현재가 {p['cur']:,.0f})"
         if p["status"] == "rejected":
-            return f"{head} → **거부** — {p['reason'] or '사유 없음'}"
+            return f"{head} → **거부** — {short(p['reason']) or '사유 없음'}"
         tail = "취소 확인(미체결 0 · 잔고 0)" if p.get("clean") else \
             f"**취소 확인 안 됨** — 미체결 {p.get('outstanding_after')} · 잔고 {p.get('filled')}"
-        return f"{head} → {'받아짐' if p['status'] == 'ok' else '응답 불명(' + (p['reason'] or '') + ')'}" \
+        return f"{head} → {'받아짐' if p['status'] == 'ok' else '응답 불명(' + short(p['reason']) + ')'}" \
                f"(주문 {p.get('ord_no') or '?'}) → {tail}"
     dirty = [p for p in res["probes"] if p["status"] in ("ok", "unknown") and not p.get("clean")]
-    first = res["probes"][0]
-    if first["status"] == "ok" and first.get("clean"):
-        verdict = "인버스 장중 매수는 받아진다 — 12-10 거부는 동시호가 주문·결제 전 돈·일시 오류 쪽(오늘 15:21 거부면 사유가 온다)"
-    elif first["status"] == "rejected":
-        second = res["probes"][1] if len(res["probes"]) > 1 else {}
-        verdict = ("TIGER 200 은 받아짐 — 인버스만 막혀 있다(계좌의 인버스 매수 조건 확인)" if second.get("status") == "ok"
-                   else "TIGER 200 도 거부 — 종목이 아니라 계좌·주문 경로 문제")
-    else:
-        verdict = "판정 못 함 — 결과 파일 확인"
     await notify("🔎 [점검] 주문 경로(실험 몫 종목, 장중) — " + " · ".join(line(p) for p in res["probes"])
-                 + f" ⇒ {verdict}" + (" · ⛔ HTS 에서 미체결 취소 필요(남으면 14:50 실험 몫이 안 산다)" if dirty else ""),
-                 critical=bool(dirty) or first["status"] == "rejected")
+                 + f" ⇒ {verdict(res['probes'])}" + (" · ⛔ HTS 에서 미체결 취소 필요(남으면 14:50 실험 몫이 안 산다)" if dirty else ""),
+                 critical=bool(dirty) or any(p["status"] == "rejected" for p in res["probes"]))
     return res
 
 
@@ -231,14 +275,22 @@ def _setup_logging() -> None:
         lg.setLevel(logging.INFO)
 
 
-async def _main() -> int:
+async def _main(tag: str = "", each: bool = False) -> int:
     import ops_base  # noqa: F401 — .env 로드
     _setup_logging()
     halt = any(os.getenv(k, "false").strip().lower() == "true" for k in ("I3_HALT", "EXP_HALT"))
-    r = await run_probe(IL.KiwoomBroker(), _cancel, _outstanding, _orders, _notify, datetime.now(), halt=halt)
+    r = await run_probe(IL.KiwoomBroker(), _cancel, _outstanding, _orders, _notify, datetime.now(), halt=halt,
+                        tag=tag, each=each)
     print(json.dumps({k: v for k, v in r.items() if k != "orders_kt00007"}, ensure_ascii=False, indent=1, default=str))
     return 0 if "abort" not in r else 1
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(_main()))
+    # 12-11: 예약작업 출력은 cp949 — 결과의 '—' 하나에 마지막 print 가 죽어 끝 코드 1(알림·결과 파일은 이미 나간 뒤)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tag", default="", help="같은 날 다른 점검 — 결과 <날짜>-<tag>.json (하루 한 번은 tag 마다)")
+    ap.add_argument("--each", action="store_true", help="앞 종목이 받아져도 두 종목 다 점검")
+    a = ap.parse_args()
+    sys.exit(asyncio.run(_main(a.tag, a.each)))

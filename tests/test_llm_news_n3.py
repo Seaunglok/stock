@@ -151,6 +151,66 @@ def test_record_once_per_day_and_rerun_reuses_answer(tmp_path):
     assert again["reused"] is True and again["row"]["direction"] == -1 and len(calls) == 1
 
 
+# ── 그림자 (12-11 운용자 "바꾸자" — 실계좌는 아침 9~10시, 종가매매는 그림자) ──────────────
+class _Mkt:
+    def __init__(self, days):
+        self.days, self.asked = days, []
+
+    async def recent(self, code):
+        self.asked.append(code)
+        return {d: {"open": 1.0, "close": 1.0} for d in self.days}
+
+
+class _Notes(list):
+    async def __call__(self, msg, critical=False):
+        self.append((critical, msg))
+
+
+def test_shadow_records_n3_through_the_real_file_and_places_no_order(tmp_path):
+    """★ 그림자는 N3 를 묻고 n3.csv 에 남길 뿐 — 주문 길(broker)이 아예 없다. record 가 쓴 파일을 load 가 읽는다(실제 경계)."""
+    news, dart, _ = _fetchers()
+    rec = run(N3.collect(NOW, _morning(tmp_path), tmp_path / "snap", news, dart))
+    out, inp, calls = tmp_path / "n3.csv", tmp_path / "inputs", []
+
+    def asker(prompt):
+        calls.append(prompt)
+        return {**N3.parse_answer(_answer(1, 58)), "_raw": _answer(1, 58)}
+
+    async def runner(now):
+        return N3.record(now, rec, out, inp, asker)
+    mkt, notes = _Mkt([DAY]), _Notes()
+    r = run(N3.shadow(NOW, mkt, notes, runner))
+    assert r == {"date": DAY, "direction": 1, "confidence": 58, "reused": False} and mkt.asked == [N3.ETF]
+    assert N3.load(out)[0]["direction"] == "1" and len(calls) == 1
+    crit, msg = notes[-1]
+    assert not crit and "그림자" in msg and "주문 없음" in msg and "+1" in msg
+    r2 = run(N3.shadow(NOW + timedelta(minutes=5), mkt, notes, runner))       # 재실행 — 다시 묻지 않는다
+    assert r2["reused"] is True and len(calls) == 1
+
+
+@pytest.mark.parametrize("days, crit", [(["2026-12-08"], False), ([], True)])
+def test_shadow_does_not_ask_on_a_holiday_or_when_kiwoom_is_down(days, crit):
+    """휴장(오늘 일봉 없음)이면 묻지 않는다(알림만) · 조회 실패(빈 응답)는 critical — 마감 단계와 같은 거래일 확인."""
+    called = []
+
+    async def runner(now):
+        called.append(now)
+        return {}
+    notes = _Notes()
+    r = run(N3.shadow(NOW, _Mkt(days), notes, runner))
+    assert r == {"skip": "오늘 일봉 없음"} and not called and notes[-1][0] is crit
+
+
+def test_shadow_failure_and_late_run_are_critical():
+    async def boom(now):
+        raise RuntimeError("claude 로그인 만료")
+    notes = _Notes()
+    r = run(N3.shadow(NOW, _Mkt([DAY]), notes, boom))
+    assert "abort" in r and notes[-1][0] and "--shadow" in notes[-1][1]
+    late = run(N3.shadow(datetime(2026, 12, 9, 15, 25), _Mkt([DAY]), notes, boom))
+    assert late == {"skip": "늦음"} and notes[-1][0]
+
+
 # ── 판정 잣대 ────────────────────────────────────────────────────────────────
 def _bars(n=160, seed=3):
     rnd = random.Random(seed)

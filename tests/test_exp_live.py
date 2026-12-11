@@ -626,7 +626,8 @@ def test_batches_task_and_guard_include_sleeve():
     reg = (_ROOT / "scripts" / "register_exp_close.ps1").read_text(encoding="utf-8")
     assert trd.index("exp_live.py --phase open") < trd.index("i3_live.py --phase trade") < trd.index("exp_live.py --phase settle")
     assert "exp_live.py" not in dec
-    assert "exp_live.py --phase close" in cls and "-At 14:50" in reg and "'ExpClose'" in reg
+    # 12-11 운용자 "바꾸자" — 14:50 은 N3 그림자(판단만 기록 · 주문 없음). 종가매매 코드(--phase close)는 남기되 돌리지 않는다.
+    assert "llm_news_n3.py --shadow" in cls and "exp_live" not in cls and "-At 14:50" in reg and "'ExpClose'" in reg
     for name in ("i3_trade.cmd", "i3_decide.cmd", "exp_close.cmd"):
         raw = (_ROOT / "scripts" / name).read_bytes()
         assert raw.isascii() and raw.count(b"\r\n") == raw.count(b"\n"), name     # cmd 는 ASCII · CRLF

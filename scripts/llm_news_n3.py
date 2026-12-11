@@ -27,10 +27,13 @@
 장부     `lab_trials` +1(L4).
 실계좌   판정 전부터 실험 몫(계좌 10% · 손실 한도 −15%)이 이 판단으로 매매한다 — 운용자 12-07·12-08 결정(몫 크기·한도로 위험을
          묶고 실제로 배운다). 과거로는 잴 수 없다(모델이 과거 결과를 안다 · 장중 뉴스 기록은 이날부터).
+         → **12-11 운용자 "바꾸자": 실계좌는 아침 9~10시 매매(N4)로, N3 종가매매는 그림자로**(14:50 판단만 기록 · 주문 없음 —
+         `--shadow`, 예약작업 ExpClose). 이유: 밤 갭은 하루 분산의 41% · 그 사이 미국 장과 상관 0.69(2015~2025) — 14:50 엔
+         모르는 미국 밤에 거는 질문. 가설 L4 · 판정일은 그대로(그림자 기록으로 잰다).
 
 사용:  python scripts/llm_news_n3.py --status   # 기록 수·오름·내림 날 수(결과 없음)
        python scripts/llm_news_n3.py --judge    # 기록 JUDGE_DAYS 이상일 때만 판정
-       (묻기는 `exp_live --phase close` 만 — 장 마감 전에만 뜻이 있다)
+       python scripts/llm_news_n3.py --shadow   # 그림자 — 14:50 묻고 기록만(예약작업 ExpClose · 12-11~)
 """
 from __future__ import annotations
 
@@ -168,6 +171,36 @@ async def run(now: datetime, out: Path = FILE) -> dict:
     return record(now, await collect(now), out)
 
 
+SHADOW_LATE = (15, 20)                  # 이보다 늦으면 '장 마감 전' 질문이 아니다 — 묻지 않는다
+
+
+async def shadow(now: datetime, market, notify, runner=None) -> dict:
+    """그림자 — 14:50 N3 판단만 기록하고 주문은 내지 않는다 (2026-12-11 운용자 "바꾸자": 실험 몫 실계좌는 아침 9~10시
+    매매로, 종가매매는 그림자로). 거래일 확인은 실험 몫 마감 단계와 같은 길(키움에 오늘 KODEX200 일봉이 있나 — 휴장이면 묻지 않는다).
+    market.recent(code) → {날짜: 봉} · notify(msg, critical=False) · runner(now) → {'row','reused'}(기본 `run`)."""
+    day = now.strftime("%Y-%m-%d")
+    if (now.hour, now.minute) > SHADOW_LATE:
+        await notify(f"⚠️ [N3 그림자] {day} {now:%H:%M} — 장 마감 전 질문이 아니라 묻지 않는다", critical=True)
+        return {"skip": "늦음"}
+    recent = await market.recent(ETF)
+    if day not in (recent or {}):
+        crit = not recent
+        await notify(f"{'⛔' if crit else 'ℹ️'} [N3 그림자] {day} 키움에 오늘 KODEX200 일봉이 "
+                     f"{'없다(조회 실패) — 묻지 않음' if crit else '없다 — 휴장이면 정상'}", critical=crit)
+        return {"skip": "오늘 일봉 없음"}
+    try:
+        res = await (runner or run)(now)
+    except Exception as e:      # noqa: BLE001
+        await notify(f"⛔ [N3 그림자] {day} Claude N3 실패 — {type(e).__name__}: {str(e)[:200]} · "
+                     f"15:20 전이면 `python scripts\\llm_news_n3.py --shadow` 재실행", critical=True)
+        return {"abort": f"N3 실패 — {type(e).__name__}"}
+    r = res["row"]
+    side = int(r["direction"])
+    await notify(f"[N3 그림자] {day} 오늘 종가 → 내일 시가 {side:+d}({'오른다' if side > 0 else '내린다'} · 확신 {r['confidence']}%) "
+                 f"— 주문 없음 · {str(r.get('reason', ''))[:80]}")
+    return {"date": day, "direction": side, "confidence": r["confidence"], "reused": res["reused"]}
+
+
 def counts(rows: list[dict]) -> tuple[int, int]:
     return N2.counts(rows)
 
@@ -227,12 +260,39 @@ def report(rows: list[dict], allow_judge: bool) -> str:
             f"보고만 {side_report(rows, bars, N2.load())}")
 
 
+async def _shadow_main() -> int:
+    """예약작업 ExpClose(14:50) — 그날 장 시간의 '마감 40분 전'까지 기다렸다가(장 시간이 바뀐 날) 그림자 N3."""
+    import asyncio
+    from datetime import timedelta
+    from dotenv import load_dotenv
+    load_dotenv(_ROOT / ".env")
+    import i3_live as IL
+    import market_session as MS
+    from ops_base import notify
+    now = datetime.now()
+    ses, _soon, _err = IL.session_today(now.strftime("%Y-%m-%d"))
+    if now.time() < ses.close_ask_at:
+        secs = MS.wait_seconds(now, ses.close_ask_at, timedelta(hours=2))
+        if secs is None:
+            print(f"[N3 그림자] {ses.close_ask_at:%H:%M} 보다 2시간 넘게 일찍 — 기다리지 않는다")
+            return 0
+        await asyncio.sleep(secs)
+        now = datetime.now()
+    res = await shadow(now, IL.KiwoomMarket(), notify)
+    print(json.dumps(res, ensure_ascii=False, default=str))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--status", action="store_true", help="기록 수·오름·내림 날 수만")
     ap.add_argument("--judge", action="store_true", help=f"기록이 {JUDGE_DAYS}거래일 이상일 때만 판정한다")
+    ap.add_argument("--shadow", action="store_true", help="그림자 — 14:50 N3 판단만 기록(주문 없음, 12-11~)")
     args = ap.parse_args(argv)
+    if args.shadow:
+        import asyncio
+        return asyncio.run(_shadow_main())
     print(report(load(), args.judge))
     return 0
 

@@ -247,4 +247,4 @@ def test_judge_passes_skill_and_fails_coin_and_one_side():
 
 def test_declared_constants_and_trial_ledger():
     assert N3.P_MAX == pytest.approx(0.05 / 7) and N3.JUDGE_DAYS == 120 and N3.START == "2026-12-09"
-    assert T.total_through("scripts/llm_news_n3.py") == T.total()
+    assert T.total_through("scripts/llm_news_n3.py") == T.total_through("scripts/llm_news_n4.py") - 1   # 12-11 N4 L5 가 뒤에

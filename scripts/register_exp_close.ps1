@@ -1,8 +1,9 @@
 # Registers Windows task ExpClose (2026-12-08) - re-run this file to re-create it.
-# Weekdays 14:50 = 40 min before the close: experiment sleeve closing-auction trade (scripts\exp_close.cmd ->
-# exp_live.py --phase close). REAL ORDERS when .env EXP_DRY_RUN=false. Runs ~41 min (waits for 15:21 buy, 15:31 check).
+# 2026-12-11 operator "switch": the real experiment sleeve moved to a 09:00-10:00 morning trade (task ExpMorning).
+# Weekdays 14:50 = 40 min before the close: N3 SHADOW only (scripts\exp_close.cmd -> llm_news_n3.py --shadow) -
+# asks Claude N3 and records data\llm_news\n3.csv, NO ORDERS. Runs ~1 min.
 # On a day with a later close (market_calendar.json) the script waits until close - 40 min itself.
-# Not StartWhenAvailable: a late start must not buy outside the closing auction (the script also refuses outside its window).
+# Not StartWhenAvailable: a late start is not a "before the close" question (the script also refuses after 15:20).
 $ErrorActionPreference = 'Stop'
 $root = 'D:\kiwoom_rest_study\multi_agent_kiwoom'
 $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At 14:50
@@ -13,4 +14,4 @@ $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interac
 
 Register-ScheduledTask -TaskName 'ExpClose' -Force -Action $action -Settings $settings -Principal $principal `
     -Trigger $trigger `
-    -Description 'Experiment sleeve: Claude N3 intraday judgment -> closing-auction buy (sold at next open) - scripts\exp_live.py'
+    -Description 'N3 shadow: Claude intraday judgment (today close -> next open) recorded, no orders - scripts\llm_news_n3.py --shadow'

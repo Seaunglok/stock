@@ -10,16 +10,21 @@
 
 - **실전(실계좌·실주문)**: 방어형 ETF 자동매매(I3) — KODEX200 ↔ KODEX 머니마켓액티브(488770).
   **+ 실험 몫(12-08~, `exp_live.py`)** — 운용자 12-07 "계획만 3달 6달은 아니다" → 계좌의 10%(366,000원) · 넣은 돈의 −15% 면 멈춤 ·
-  석 달마다 몫 조정(첫 2027-03-08). **12-08 저녁 운용자 "단타이기 때문에 하루를 넘으면 안돼" → 종가매매로 바꿈(첫 매매 전)**:
-  14:50 Claude **N3**(장중 뉴스 → 오늘 종가→내일 시가, `llm_news_n3`) → +1 TIGER 200(102110) · −1 KODEX 인버스(114800)를
-  15:21 종가 동시호가 지정가 매수 → 다음 날 08:50 시가 동시호가 매도. LLM-N2 5일 보유는 그림자로만 —
-  [docs/2026-12-08-experiment-sleeve.md](docs/2026-12-08-experiment-sleeve.md). **12-09 첫날은 매수 0주**(주문가능금액에 그날 판 돈이 빠짐 — 고침, 아래 §2) ·
+  석 달마다 몫 조정(첫 2027-03-08). **12-11 운용자 "종가매매는 우리나라와 안 맞는거 같어 … 밤사이 정보를 모아서 딱 9시-10시까지"
+  → "바꾸자" — 12-14(월)부터 아침 9~10시 매매**: 08:40 예약작업 `ExpMorning`(`exp_live.py --phase morning`) → 아침 일지(밤사이
+  미국·뉴스·전 거래일 수급)로 Claude **N4**(`llm_news_n4` — 오늘 9시 시가 → 10시 ±1) → +1 TIGER 200(102110) · −1 KODEX 인버스(114800)를
+  **08:55 시가 동시호가 지정가(전일 종가 +5%) 매수 → 09:00:45 대조·미체결 취소 → 10:00 장중 시장가 매도 → 10:01 장부**.
+  509247(거래신청 없음)은 다시 내지 않음. **14:50 `ExpClose` 는 N3 그림자**(판단만 기록 · 주문 없음 — 12-11 첫 그림자 +1 52%).
+  종가매매 코드(`--phase close`)는 남기되 예약 없음. LLM-N2 5일 보유는 그림자로만 —
+  [docs/2026-12-08-experiment-sleeve.md](docs/2026-12-08-experiment-sleeve.md) §12·§13(첫날 미검증 4가지). (12-08~12-11 은 종가매매:
+  14:50 N3 → 15:21 종가 동시호가 매수 → 다음 날 08:50 시가 매도.) **12-09 첫날은 매수 0주**(주문가능금액에 그날 판 돈이 빠짐 — 고침, 아래 §2) ·
   **12-10 종가 매수(인버스 293주)가 키움에서 거부 — 사유를 버려 원인 모름**(§11) → 거부 사유를 알림·장부에 · 확실한 거부면 20초 뒤 한 번만 다시 ·
   통신 실패는 '불명'(재전송 안 함) · 키움 클라이언트가 주문을 다시 보내던 결함 고침(8030 재시작). 첫 실매수는 아직.
   **운용자 12-10: 15:21 유지 · 원인 점검 허락** → 예약작업 `OrderProbe`(12-11 10:30 한 번, `order_probe.py` — 인버스 1주 −10% 지정가 → 바로 취소,
   사유 원문). **12-11 원인 확인: 인버스 → 키움 `509247:파생상품 ETF 거래신청 등록 후 주문이 가능합니다.`** — 계좌 설정(429 아님).
   운용자가 영웅문4 `[0723]`·영웅문S# 거래신청 > ETF거래신청에서 신청해야 −1 날 산다(키움 FAQ 의 "±1배 제한 없음"과 다름 — 실제 답이 우선).
   TIGER 200 은 HTTP 502(불명 · 들어가지 않음) — **+1 쪽도 아직 받아진 적 없다**. 점검 판정 문구가 불명을 「도 거부」로 알린 결함 고침.
+  **운용자 12-11: 거래신청은 "오늘 하겠다"** (확인 전). 주문 점검 시간대는 아침 매매 뒤 10:15~14:30 으로 옮김.
 - **그림자 기록(주문 없음)**: I3 도전자 리그 **활성 22**(정원 30 · 11-19 「가치저변동」 등록일 11-20 ·
   **11-23 M11a 세 시장 I3 운용자 예외, 등록일 12-01** · **12-03 운용자 "비슷하거나 성적이 안좋은 애들은 떨어트리고" → 설계 닮은꼴
   R1·R6·V7a·X10a 탈락(`i3_shadow.OPERATOR_RETIRED`)** · **계열 혼합 MIX-F 2027-01-04 등록 대기 — 12-07 코드 연결**) · 공격형 리그 **18**(11-23 FLOW-S1 · 11-25 LLM-N1 · 11-30 CLOSE-H2~H5 — H1 은 기록 0일에 뺌 · **12-01 SCAN-S1·S2 단타 대상 ETF 스캐너** ·
@@ -40,10 +45,11 @@
 | 네트워크 연결 · 로그온+1분 · 평일 15:30 | `KiwoomNetCheck` → `kiwoom_net_check.py` | 공인 IP + 키움 직접 조회 1번. 8050(IP 미등록)이면 즉시 텔레그램 critical + 현재 공인 IP |
 | 평일 08:30 | `MarketJournalMorning` | 전 거래일 **확정** 수급(ka10051 KRX·억원 + ka90010 프로그램)·밤사이 미국·뉴스·일정 → 텔레그램, 수급 이력 1행 |
 | 매일 08:40~ 5분마다 | `KiwoomTrendWatchdog` → `trend_watchdog.cmd` | MCP 서버 기동·감시(이름만 trend — `TREND_WATCHDOG_DAEMON=off` 라 데몬은 안 띄운다) |
-| 평일 08:50 | `I3Trade` → `i3_trade.cmd` | **`exp_live.py --phase open`(12-08~, 실험 몫 — 든 ETF 시장가 매도 주문만, 없으면 조용히)** → `i3_live.py --phase trade` 전날 판단대로 매매(대기 판단 없으면 건너뜀) → **`exp_live.py --phase settle`(09:00:45 뒤 아침 매도를 실험 몫 장부에)** |
+| 평일 08:40 | `ExpMorning` → `exp_morning.cmd` | **12-11 저녁 등록, 12-14~ 실험 몫 아침 매매(실주문, 약 82분 · StartWhenAvailable · 로그 `logs/exp/exp_morning_task.log`)** — 계좌 조회 대기 → 지난 정산 → 휴장(일정 파일 `"closed": true`)·정지·멈춤·남은 보유·손실 한도 → 아침 일지 기다림(08:52 한도) → Claude N4 → 08:55 시가 동시호가 지정가(max(전일 종가, 장 전 현재가) × 1.05) 매수 → 09:00:45 대조·미체결 취소 → 10:00 시장가 매도 → 10:01 장부. 개장이 밀린 날은 따라 밀린다. 다시 만들기 `scripts/register_exp_morning.ps1` |
+| 평일 08:50 | `I3Trade` → `i3_trade.cmd` | **`exp_live.py --phase open`(12-08~, 실험 몫 — 장부에 남은 ETF(10시에 못 판 것) 시장가 매도 주문만, 없으면 조용히)** → `i3_live.py --phase trade` 전날 판단대로 매매(대기 판단 없으면 건너뜀) → **`exp_live.py --phase settle`(09:00:45 뒤 아침 매도를 실험 몫 장부에 · 진행 중인 아침 매매는 건드리지 않음)** |
 | 매일 09:00 | `ClaudeCliDaily` → `cmd /k scripts\claude_daily.cmd` → `claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. **12-09~ 런처가 `claude --version` 으로 먼저 확인 — 막히면 30초 간격 10번, 시도마다 `logs/claude_daily/launch.log`, 다 실패면 텔레그램 「⚠️ [Claude 창]」**(§8). 다시 만들기 `scripts/register_claude_daily.ps1` |
 | 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
-| 평일 14:50 | `ExpClose` → `exp_close.cmd` | **12-08 저녁~ 실험 몫 종가매매(실주문, 약 41분)** — 남은 정산 → 키움 오늘 일봉(휴장 확인) → 아침 매도 안 된 ETF 가 남았으면 안 삼 → Claude N3(`llm_news_n3` — 14:50 까지 장중 뉴스, 오늘 종가→내일 시가 ±1) → 손실 한도 → (첫날) 488770 매도로 몫 마련 → 15:21 현재가 +1% 지정가(종가 동시호가) → 15:31 대조 → 장부. 마감 시각이 바뀐 날은 따라 밀린다. 다시 만들기 `scripts/register_exp_close.ps1` |
+| 평일 14:50 | `ExpClose` → `exp_close.cmd` | **12-11~ N3 그림자(주문 없음, 약 1분)** — `llm_news_n3.py --shadow`: 키움 오늘 KODEX200 일봉(휴장 확인) → Claude N3(14:50 까지 장중 뉴스, 오늘 종가→내일 시가 ±1) → `n3.csv` + 텔레그램 한 줄. 15:20 뒤·실패는 critical. (12-08~12-11 은 실험 몫 종가매매 — `exp_live --phase close`, 코드는 남김.) 다시 만들기 `scripts/register_exp_close.ps1` |
 | 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~). (실험 몫은 12-08 저녁부터 여기서 돌지 않는다 — `ExpClose`) |
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
 | 매일 18:30 | `MarketBreadth` → `market_breadth.cmd` | **12-03~** 코스피 상승·하락 종목 수(거래소 날짜별 전 종목 시세 · pykrx · `.env` `KRX_ID`·`KRX_PW` 운용자 가입) → `data/market_breadth/kospi.csv`. 처음엔 2001~ 채우기(6,387일, 이어 받기), 그 뒤 하루 1행. 연속 3번 실패면 「⚠️ [폭]」. 폭 추력(아이디어 21) 자료 — **선언 전엔 신호를 계산하지 않는다**. 다시 만들기 `scripts/register_market_breadth.ps1` |
@@ -63,7 +69,7 @@
   다시 구현 금지(실전==검증 테스트가 잠근다). 실행 `scripts/i3_live.py`(`--phase decide|trade|status|flow`).
 - **실주문 중**: 코드 기본값 `I3_DRY_RUN=true` 지만 **10-22 운용자 결정으로 `.env` 는 `false`**(첫 실매수 10-23). `I3_HALT=true` 면 매매 정지.
   투입 = 예탁자산 − I3 외 보유분 − **실험 몫 현금(`exp_ledger` — `data/exp/state.json` 의 cash, 12-08~)**. 장부를 못 읽으면 판단·매매 중단 ·
-  **실험 몫 주문이 장부에 옮겨지기 전(unsettled)이면 I3 판단 중단**(같은 날 아침 매도만 I3 매매가 읽는다 — 복구 `exp_live.py --phase settle` 뒤 `i3_decide.cmd`) ·
+  **실험 몫 주문이 장부에 옮겨지기 전(unsettled)이면 I3 판단 중단**(같은 날 아침 매도·**아침 매매(12-11)**만 I3 매매가 읽는다 — 09:00 체결 뒤에 읽으면 I3 자산이 작게 잡힘(덜 사는 쪽) · 복구 `exp_live.py --phase settle` 뒤 `i3_decide.cmd`) ·
   장부 쓰기는 `exp_ledger.save` 만(12-08 I3 장부를 3분 덮어쓴 사고 — I3 `save_state` 는 실험 몫 모양을 거부).
 - **매매 방식**: 매도는 08:50 동시호가 시장가(= 검증의 시가 — 10시 이후·당일 종가 체결은 `lab_exec_timing` 사전선언에서 −1.2/−2.8%p 로
   기각). **매수는 09:05:30 이후 지정가**(ETF LP 호가 의무 시간, 현재가 +1%, 수량 = kt00010 **증거금 100% 주문가능금액 `profa_100ord_alow_amt`** 안 — **`ord_alowa` 는 예수금뿐이라
@@ -215,10 +221,15 @@
   (글 `inputs/<날짜>.n2.txt`). 가설 L3(방향 적중 ≥ 다수 쪽 기저율 + 10%p · 오름·내림 각 15일+ · 구간 섞기 p ≤ 0.05/6), 판정 N2 120거래일
   (2027-06 무렵). N1 함수는 매개변수만 늘렸고 기본값이면 N1 글이 글자 하나 다르지 않다(12-03 SHA256 대조 · 시험이 잠근다).
   실패 알림 뒤 그날 안에 `python scripts\llm_news_n2.py` 재실행.
-  **N3 `llm_news_n3.py`(12-08 선언, 12-09~ — 실험 몫 종가매매가 실계좌로 쓴다)**: 장중 14:50(`ExpClose` 가 부른다) 그날 아침 일지 + **그때까지**
+  **N3 `llm_news_n3.py`(12-08 선언, 12-09~ — 12-11 까지 실험 몫 종가매매가 실계좌로 썼고 12-11 부터 그림자 `--shadow`)**: 장중 14:50(`ExpClose` 가 부른다) 그날 아침 일지 + **그때까지**
   장중 뉴스·공시(N1 규칙, 원자료 `data/llm_news/intraday/`)로 **오늘 종가 → 내일 시가** ±1 + 확신도 → `data/llm_news/n3.csv`(글 `inputs/<날짜>.n3.txt`).
   첫 줄·질문만 N1 과 다르다(`build_prompt` 의 `lead` — 기본값이면 N1 글 그대로). 하루 한 번(재실행은 같은 답). 가설 L4(KODEX200 종가→다음 날
-  시가 적중 · N2 와 같은 꼴 · p ≤ 0.05/7), 판정 120거래일(2027-06 무렵). 실패하면 그날 실험 몫은 현금 + critical(15:20 전 `exp_live.py --phase close` 재실행).
+  시가 적중 · N2 와 같은 꼴 · p ≤ 0.05/7), 판정 120거래일(2027-06 무렵). 그림자 실패는 critical(15:20 전 `python scripts\llm_news_n3.py --shadow` 재실행).
+  **N4 `llm_news_n4.py`(12-11 선언, 12-14~ — 실험 몫 아침 매매가 실계좌로 쓴다)**: 장 전 08:40(`ExpMorning` 이 아침 일지를 기다렸다가 부른다)
+  N3 모으기(아침 일지 + 08:30~묻는 순간 뉴스·공시) + **숫자 두 줄**([밤사이 미국] · [전 거래일 한국] — 텔레그램 아침 요약과 같은 문구)으로
+  **오늘 9시 시가 → 10시** ±1 + 확신도 → `data/llm_news/n4.csv`(글 `inputs/<날짜>.n4.txt`, 원자료 `data/llm_news/morning/`). 아침 일지가 없으면 묻지 않는다.
+  가설 L5(KODEX200 1분봉 09:00 봉 시가 → 10:00 봉 시가 적중 · p ≤ 0.05/8), 판정 120거래일(2027-06~07 무렵). 실패하면 그날 실험 몫은 현금 + critical
+  (08:55 전 `python scripts\exp_live.py --phase morning` 재실행).
 
 ## 6. Notion — 쓰기 전에 [docs/notion-guide.md](docs/notion-guide.md) 를 먼저 읽는다
 
@@ -236,7 +247,7 @@
    같은 숫자로 다시 재지 않는다. 결과 표를 보고 떠올린 아이디어는 과거로 판정하지 않고 앞으로만 기록한다.
 2. **검증 조건 = 운용 조건.** 예탁금(정수 주식수)·비용·데이터 출처·체결 시각이 하나라도 다르면 그 숫자는 다른 전략의 것이다.
 3. **안전장치는 하는 일과 적힌 일이 같아야 한다** — 새 가드는 **일부러 깨뜨려** 발동을 확인한다. 테스트는 목 대신 실제 경계(writer→reader)를 지난다.
-4. **실전 코드를 바꿀 때**: 옛 길 vs 새 길 실데이터 대조 → 일부러 깨뜨리기 → 전체 테스트 → 커밋. 주문 시간(08:30~09:20 · **14:50~15:35 실험 몫 종가매매(12-08)** · 15:50~16:00)엔
+4. **실전 코드를 바꿀 때**: 옛 길 vs 새 길 실데이터 대조 → 일부러 깨뜨리기 → 전체 테스트 → 커밋. 주문 시간(**08:30~10:10 — I3 매매 + 실험 몫 아침 매매(12-11)** · 14:50~15:35 N3 그림자 · 15:50~16:00)엔
    배치 재실행·MCP 재시작을 하지 않는다 — **PreToolUse 훅 `scripts/claude_guard.py` 가 막는다**(11-19 ㉓, `.claude/settings.json`,
    평일 그 시간 배치·MCP·프로세스 종료·예약작업·git 작업 트리·`scripts/`·`src/`·`data/`·`.env` 쓰기 차단, 읽기는 됨. 사고 방지용 —
    보안 경계 아님). 막히면 우회하지 말고 시간 뒤에. `ClaudeCliDaily` 는 `--permission-mode default` 지만 **11-20 운용자 "권한 요청하지 말고
@@ -279,7 +290,7 @@
 ## 9. 파일 지도 (운용 중인 것)
 
 - **실전**: `i3_core.py`(판단) · `i3_live.py`(판단·매매 실행) · `i3_flows.py` · `i3_fills.py` · `kiwoom_read.py`(키움 조회) · `atomic_io.py`(파일 쓰기) ·
-  **`exp_live.py`(실험 몫 종가매매 — open·settle·close, 12-08) · `exp_ledger.py`(실험 몫 장부 — I3 가 현금을 뺀다 · 정산 전이면 I3 판단 중단 · 쓰기는 `save`)** ·
+  **`exp_live.py`(실험 몫 — 12-14~ 아침 매매 morning · open·settle · 옛 종가매매 close, 12-08) · `exp_ledger.py`(실험 몫 장부 — I3 가 현금을 뺀다 · 정산 전이면 I3 판단 중단 · 쓰기는 `save`)** ·
   `bar_archive.py`(일봉 보관소 — FDR 3,000거래일 상한, `--status`·`--seed`) ·
   `market_session.py`(장 시간 — 일정 파일 open·close, 훅도 읽는다) ·
   `heartbeat.py`(무소식 감시) · `claude_guard.py`(주문 시간 훅) ·
@@ -288,12 +299,12 @@
   `trend_lock.py` · `trend_watchdog.py`. trend_* 는 종료한 트랙 이름을 단 공용 기반이고, 구현은 옮기지 않았다(.env 로드 순서·
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
-- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `llm_news_n3.py`(장중 14:50 N3 — 실험 몫이 쓴다) · `collect_i3_minutes.py` ·
+- **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `llm_news_n3.py`(장중 14:50 N3 — 12-11~ 그림자) · `llm_news_n4.py`(장 전 08:40 N4 — 실험 몫 아침 매매가 쓴다) · `collect_i3_minutes.py` ·
   `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `universe_snapshot.py`(종목형 리그 멤버의 시총 상위 스냅샷 — 리그가 매달, 12-07) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
   `league_similarity.py`(리그 멤버 설계 닮음 — 긴 과거 상관, 읽기만) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·
-  `trend_watchdog.cmd` · `theme_snapshot.cmd` · `market_breadth.cmd` · `exp_close.cmd`(실험 몫 14:50) · `claude_daily.cmd`(09:00 원격 세션 런처 + `claude_daily_alert.py`).
+  `trend_watchdog.cmd` · `theme_snapshot.cmd` · `market_breadth.cmd` · `exp_morning.cmd`(실험 몫 아침 매매 08:40) · `exp_close.cmd`(14:50 N3 그림자) · `claude_daily.cmd`(09:00 원격 세션 런처 + `claude_daily_alert.py`).
 - **데이터**: `data/i3/`(state·events·fills·shadow) · `data/exp/`(실험 몫 장부 state·history·fills — 지우면 I3 가 멈춘다, `.bak` 있음) · `data/bar_archive/`(일봉 보관 — 지우지 않는다, `.bak` 있음) · `data/llm_news/` · `data/aggr/` ·
   `data/market_journal/` · `data/market_flows/` · `data/minute/` · `data/kiwoom_net/` ·
   `docs_cache/lab/`(연구 캐시 — 커밋하지 않는다).

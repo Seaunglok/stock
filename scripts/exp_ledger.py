@@ -32,6 +32,8 @@ LONG = "102110"       # TIGER 200
 INV = "114800"        # KODEX 인버스
 CODES = (LONG, INV)
 OPEN_SELL = "open_sell"
+MORNING = "morning"   # 12-11~ 아침 9~10시 매매(08:55 시가 매수 → 10:00 매도 → 10:01 정산)
+SAME_DAY_OK = (OPEN_SELL, MORNING)    # I3 매매 단계(08:50)가 그날 정산 전이어도 읽어도 되는 것
 
 
 class Unsettled(ValueError):
@@ -64,10 +66,12 @@ def save(st: dict, path: Path = STATE_FILE) -> None:
 
 def reserved_cash(path: Path = STATE_FILE, open_sell_ok_on: str | None = None) -> float:
     """I3 자산에서 뺄 실험 몫 현금(원). 실험 몫이 없으면 0. 체결가 추정이 섞이면 수십 원 음수일 수 있어 그대로 돌려준다.
-    정산 전이면 Unsettled — 단 open_sell_ok_on(오늘 날짜, I3 매매 단계만 준다)과 같은 날의 아침 매도는 괜찮다."""
+    정산 전이면 Unsettled — 단 open_sell_ok_on(오늘 날짜, I3 매매 단계만 준다)과 같은 날의 아침 매도·아침 매매(SAME_DAY_OK)는
+    괜찮다. 아침 매매(12-11): 08:55 시가 매수 주문은 09:00 에 체결되기 전엔 계좌·장부가 맞다 — I3 매매는 08:50 에 시작하며 읽는다.
+    09:00 체결 뒤(10:01 정산 전)에 읽으면 장부 현금이 아직 줄지 않아 I3 자산이 산 금액만큼 작게 잡힌다(덜 사는 쪽 — 보수적)."""
     st = load(path)
     u = st.get("unsettled")
-    if u and not (open_sell_ok_on and u.get("kind") == OPEN_SELL and u.get("date") == open_sell_ok_on):
+    if u and not (open_sell_ok_on and u.get("kind") in SAME_DAY_OK and u.get("date") == open_sell_ok_on):
         raise Unsettled(f"실험 몫 주문 정산 전({u.get('kind')} {u.get('date')} {u.get('at', '')}) — "
                         f"`python scripts\\exp_live.py --phase settle` 뒤 다시")
     return float(st.get("cash", 0.0))

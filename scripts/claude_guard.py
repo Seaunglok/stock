@@ -4,8 +4,8 @@ CLAUDE.md 규칙 4 "주문 시간(08:30~09:20 · 15:50~16:00)엔 배치 재실�
 잠근다. 원격 제어 세션(`ClaudeCliDaily`, 09:00 — 매매 시간대 한가운데)은 휴대폰에서 지시하니 시각을 놓치기 쉽다.
 훅의 deny 는 권한 모드(기본·자동·우회)와 상관없이 막는다.
 
-막는 것 — **평일 주문 시간에만**(08:30~09:20 · 14:50~15:35 실험 몫 종가매매(12-08) · 15:50~16:00 — 휴장일도 평일이면
-막는다, 보수적):
+막는 것 — **평일 주문 시간에만**(08:30~10:10 I3 매매 + 실험 몫 아침 매매(12-11) · 14:50~15:35 N3 그림자 · 15:50~16:00 —
+휴장일도 평일이면 막는다, 보수적):
 - 셸(Bash·PowerShell): 운용 배치·실전 스크립트(.py/.cmd) 실행 · MCP 서버 시작·중지 · 프로세스 종료 · 예약작업 변경 ·
   PC 재시작 · git 으로 작업 트리 바꾸기(checkout·reset·pull…)
 - 파일 쓰기(Edit·Write·NotebookEdit): 프로젝트의 `scripts/` · `src/` · `data/` · `.env` · `run_mcp_local.py`
@@ -27,16 +27,17 @@ import sys
 from datetime import datetime, time as dtime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))     # 한국은 일광절약시간이 없다 — tzdata 없이 고정 오프셋
-# 평소 날 — 아침 매매 · 실험 몫 종가매매(12-08, `exp_live --phase close` 14:50~15:35) · 판단 배치
-WINDOWS = ((dtime(8, 30), dtime(9, 20)), (dtime(14, 50), dtime(15, 35)), (dtime(15, 50), dtime(16, 0)))
+# 평소 날 — 아침 매매(I3 08:50~09:20 + 실험 몫 아침 매매 08:40~10:01, 12-11 운용자 "바꾸자" → 10:10 까지) ·
+# 14:50 N3 그림자(12-11 까지 실험 몫 종가매매 14:50~15:35) · 판단 배치
+WINDOWS = ((dtime(8, 30), dtime(10, 10)), (dtime(14, 50), dtime(15, 35)), (dtime(15, 50), dtime(16, 0)))
 # 장 시간이 바뀐 날(수능 · 새해 첫 거래일 — `market_session`, 백로그 ⑲ 11-23)은 평소 창과 바뀐 창을 합친다
-# (10:00 개장 → 08:30~10:20 · 16:30 마감 → 15:50~16:45 — 배치가 기다리는 동안도 막는다). 일정을 못 읽으면 평소 창.
+# (10:00 개장 → 08:30~11:10(실험 몫 아침 매매 11:00 매도) · 16:30 마감 → 15:50~16:45 — 배치가 기다리는 동안도 막는다). 일정을 못 읽으면 평소 창.
 ROOT = "d:/kiwoom_rest_study/multi_agent_kiwoom/"
 
 SHELL_TOOLS = {"Bash", "PowerShell"}
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 
-_OPS = ("i3_live", "exp_live", "exp_close", "llm_news_n3", "i3_decide", "i3_trade", "i3_notion", "i3_notion_sync", "i3_shadow", "aggr_shadow",
+_OPS = ("i3_live", "exp_live", "exp_close", "exp_morning", "llm_news_n3", "llm_news_n4", "order_probe","i3_decide", "i3_trade", "i3_notion", "i3_notion_sync", "i3_shadow", "aggr_shadow",
         "collect_i3_minutes", "market_journal", "market_journal_morning", "market_features", "market_flows",
         "market_flows_backfill", "kiwoom_net_check", "trend_watchdog", "run_mcp_local")
 SHELL_RULES: tuple[tuple[re.Pattern, str], ...] = (

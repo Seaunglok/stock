@@ -18,7 +18,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts")):
 
 import order_probe as P  # noqa: E402
 
-NOW = datetime(2026, 12, 11, 10, 0)            # 금요일 10:00
+NOW = datetime(2026, 12, 11, 10, 30)           # 금요일 10:30(실제 점검 시각 · 12-11 부터 시간대 10:15~14:30)
 PX = {"114800": 1_232.0, "102110": 83_535.0}
 REJ = "[2000](800033:테스트 거부 사유)"
 SIGNUP = "[2000](509247:파생상품 ETF 거래신청 등록 후 주문이 가능합니다.)"
@@ -206,6 +206,7 @@ def test_unreadable_outstanding_is_not_trusted_as_empty(tmp_path):
 @pytest.mark.parametrize("kw, now, word", [
     ({"halt": True}, NOW, "정지"),
     ({}, datetime(2026, 12, 11, 15, 0), "시간대 밖"),          # 실험 몫 단계와 겹치지 않게
+    ({}, datetime(2026, 12, 14, 9, 45), "시간대 밖"),          # 아침 매매(~10:01)와 같은 두 종목 — 겹치지 않게(12-11)
     ({}, datetime(2026, 12, 12, 10, 0), "시간대 밖"),          # 토요일
 ])
 def test_guards(tmp_path, kw, now, word):

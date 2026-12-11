@@ -43,9 +43,15 @@ CLOSE_ASK_FROM_CLOSE = timedelta(minutes=-40)     # 14:50 — 예약작업 ExpCl
 CLOSE_BUY_FROM_CLOSE = timedelta(minutes=-9)      # 15:21 — 동시호가(15:20~15:30) 안, 시작 직후의 혼잡을 비켜서
 CLOSE_SETTLE_FROM_CLOSE = timedelta(minutes=1)    # 15:31 — 종가 체결 뒤 잔고·체결내역 대조
 CLOSE_UNTIL_CLOSE = timedelta(minutes=5)          # 마감 단계 시간대 끝(15:35)
-# 주문 시간 훅 — 평소 08:30~09:20 · 14:50~15:35(실험 몫 종가매매) · 15:50~16:00. 장 시간이 바뀐 날은 평소 창과 바뀐 창을
-# 합친다(배치가 기다리는 동안도 막는다).
-GUARD_NORMAL = ((time(8, 30), time(9, 20)), (time(14, 50), time(15, 35)), (time(15, 50), time(16, 0)))
+# 실험 몫 아침 매매(12-11 운용자 "바꾸자" — `exp_live --phase morning`): 장 전 묻기 → 시가 동시호가 매수 → 개장 1시간 뒤 매도
+MORNING_ASK_FROM_OPEN = timedelta(minutes=-20)    # 08:40 — 예약작업 ExpMorning 시각(아침 일지 08:30 뒤 · Claude N4 에게 묻기)
+MORNING_BUY_FROM_OPEN = timedelta(minutes=-5)     # 08:55 — 시가 동시호가(08:30~09:00) 안 · I3 매매(08:50) 뒤
+MORNING_SELL_FROM_OPEN = timedelta(minutes=60)    # 10:00 — 장중 시장가 매도
+MORNING_SETTLE_FROM_OPEN = timedelta(minutes=61)  # 10:01 — 잔고·체결내역 대조
+MORNING_UNTIL_OPEN = timedelta(minutes=70)        # 아침 단계 시간대 끝(10:10)
+# 주문 시간 훅 — 평소 08:30~10:10(I3 매매 + 실험 몫 아침 매매, 12-11) · 14:50~15:35(N3 그림자 — 12-11 까지 종가매매) ·
+# 15:50~16:00. 장 시간이 바뀐 날은 평소 창과 바뀐 창을 합친다(배치가 기다리는 동안도 막는다).
+GUARD_NORMAL = ((time(8, 30), time(10, 10)), (time(14, 50), time(15, 35)), (time(15, 50), time(16, 0)))
 GUARD_AFTER_DECIDE = timedelta(minutes=10)
 SANE_RANGE = (time(7, 0), time(18, 0))           # 일정 파일의 시각이 이 밖이면 오타로 본다
 
@@ -106,11 +112,32 @@ class Session:
     def close_window(self) -> tuple[time, time]:
         return self.close_ask_at, _plus(self.close, CLOSE_UNTIL_CLOSE)
 
+    @property
+    def morning_ask_at(self) -> time:
+        return _plus(self.open, MORNING_ASK_FROM_OPEN)
+
+    @property
+    def morning_buy_at(self) -> time:
+        return _plus(self.open, MORNING_BUY_FROM_OPEN)
+
+    @property
+    def morning_sell_at(self) -> time:
+        return _plus(self.open, MORNING_SELL_FROM_OPEN)
+
+    @property
+    def morning_settle_at(self) -> time:
+        return _plus(self.open, MORNING_SETTLE_FROM_OPEN)
+
+    @property
+    def morning_window(self) -> tuple[time, time]:
+        return _plus(self.open, TRADE_FROM_OPEN), _plus(self.open, MORNING_UNTIL_OPEN)
+
     def guard_windows(self) -> tuple[tuple[time, time], ...]:
         (m0, m1), (c0, c1), (a0, a1) = GUARD_NORMAL
         t0, t1 = self.trade_window
+        w0, w1 = self.morning_window
         k0, k1 = self.close_window
-        return ((min(m0, t0), max(m1, t1)), (min(c0, k0), max(c1, k1)),
+        return ((min(m0, t0, w0), max(m1, t1, w1)), (min(c0, k0), max(c1, k1)),
                 (a0, max(a1, _plus(self.decide_after, GUARD_AFTER_DECIDE))))
 
     def label(self) -> str:
@@ -144,6 +171,15 @@ def load_sessions(path: Path = CALENDAR_FILE) -> dict[str, Session]:
 
 def session_for(day: str, path: Path = CALENDAR_FILE) -> Session:
     return load_sessions(path).get(day, Session(day))
+
+
+def closed_days(path: Path = CALENDAR_FILE) -> set[str]:
+    """일정 파일에서 "closed": true 인 날(평일 휴장일) — 실험 몫 아침 단계가 묻지도 사지도 않는다(12-11).
+    장 전엔 키움 일봉으로 오늘이 거래일인지 알 수 없다. 파일이 깨졌으면 예외(빈 결과로 믿지 않는다)."""
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError(f"{Path(path).name} 형식 오류(목록 아님)")
+    return {date.fromisoformat(str(e["date"])).isoformat() for e in raw if isinstance(e, dict) and e.get("closed") is True}
 
 
 def upcoming(today: str, horizon_days: int = 7, path: Path = CALENDAR_FILE) -> list[Session]:

@@ -16,7 +16,7 @@ import claude_guard as G  # noqa: E402
 
 MON_0855 = datetime(2026, 11, 23, 8, 55)     # 월요일 매매 시간대
 MON_1555 = datetime(2026, 11, 23, 15, 55)
-MON_0925 = datetime(2026, 11, 23, 9, 25)     # 시간대 뒤
+MON_0925 = datetime(2026, 11, 23, 10, 10)    # 시간대 뒤 — 12-11 실험 몫 아침 매매로 첫 창이 10:10 까지(이름은 옛 09:25)
 MON_1600 = datetime(2026, 11, 23, 16, 0)     # 오후 끝(16:00 부터 허용)
 SAT_0855 = datetime(2026, 11, 21, 8, 55)
 P = "D:\\kiwoom_rest_study\\multi_agent_kiwoom\\"
@@ -69,11 +69,13 @@ def test_outside_window_everything_passes(now):
 @pytest.mark.parametrize("now, blocked", [
     (datetime(2027, 1, 4, 9, 55), True),      # 새해 첫 거래일 10:00 개장 — 매도 09:50·매수 10:05:30 시간대
     (datetime(2027, 1, 4, 10, 19), True),
-    (datetime(2027, 1, 4, 10, 21), False),
+    (datetime(2027, 1, 4, 11, 9), True),      # 실험 몫 아침 매매(12-11) — 10:00 개장이면 11:00 매도 · 11:10 까지
+    (datetime(2027, 1, 4, 11, 11), False),
     (datetime(2027, 1, 4, 8, 40), True),      # 평소 창도 그대로 막는다(예약 실행이 08:50 에 떠서 기다린다)
     (datetime(2026, 11, 19, 16, 40), True),   # 수능 16:30 마감 — 판단 16:35 까지 기다리는 배치
     (datetime(2026, 11, 19, 16, 46), False),
-    (datetime(2026, 11, 23, 9, 55), False),   # 평소 날은 옛 창 그대로
+    (datetime(2026, 11, 23, 9, 55), True),    # 평소 날 — 실험 몫 아침 매매(10:00 매도 · 10:01 정산)로 10:10 까지 막는다(12-11)
+    (datetime(2026, 11, 23, 10, 11), False),
 ])
 def test_shifted_session_days_follow_calendar(now, blocked):
     assert bool(G.decide("PowerShell", {"command": "python run_mcp_local.py stop"}, now)) is blocked
@@ -105,7 +107,7 @@ def test_subprocess_deny_json_and_passthrough():
     assert "주문 시간" in out["permissionDecisionReason"]
 
     r = _hook({"tool_name": "PowerShell", "tool_input": {"command": "python run_mcp_local.py stop"}},
-              "2026-11-23T10:00:00")
+              "2026-11-23T10:30:00")                                    # 12-11 부터 첫 창은 10:10 까지
     assert r.returncode == 0 and r.stdout == b""
 
 

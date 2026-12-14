@@ -22,6 +22,8 @@ from test_exp_live import AMOUNT, PX, _places, _seed, _st, asker, p, run  # noqa
 from test_exp_morning import CASH, DAY, MBroker, _hist, _morning  # noqa: E402
 
 ENTRY = PX[X.LONG]          # 시가 동시호가 = 현재가에 산다(MBroker.AUCTION)
+UP = round(ENTRY * (1 + X.EXIT_TARGET) + 3)   # 목표선 바로 위
+DN = round(ENTRY * (1 - X.EXIT_STOP) - 3)     # 손절선 바로 밑
 
 
 class PathBroker(MBroker):
@@ -58,14 +60,15 @@ def _hold(closes, **kw):
 
 # ─── 실전 == 검증 ─────────────────────────────────────────────────────────────
 def test_lines_are_the_measured_ones():
-    assert (X.EXIT_TARGET, X.EXIT_CHECK_FROM) == (MX.TARGETS["P05"], MX.CHECK_FROM) == (0.005, 5)
-    assert X.EXIT_STOP == X.OPERATOR_STOP == 0.05                             # 손절 높이는 운용자(12-14 "5프로") — 측정 S20 보다 넓다
+    assert X.EXIT_CHECK_FROM == MX.CHECK_FROM == 5
+    assert (X.EXIT_STOP, X.EXIT_TARGET) == (X.OPERATOR_STOP, X.OPERATOR_TARGET) == (0.025, 0.015)  # 운용자(12-14 "2.5프로 · 1.5프로")
+    assert X.EXIT_TARGET == MX.TARGETS["P15"]                                  # 목표는 측정 후보 그대로(세 조건 통과)
     assert X.EXIT_STOP >= max(MX.STOPS.values())                              # 측정이 허용한 쪽(넓을수록 평균을 덜 깎는다)으로만
     assert MS.MORNING_SELL_FROM_OPEN.total_seconds() // 60 == MX.DEADLINE == 60
 
 
-@pytest.mark.parametrize("px,why", [(ENTRY * (1 - 0.05), "stop"), (ENTRY * (1 + 0.005), "target"),
-                                    (ENTRY * (1 - 0.05) + 1, None), (ENTRY * (1 + 0.005) - 1, None)])
+@pytest.mark.parametrize("px,why", [(ENTRY * (1 - X.EXIT_STOP), "stop"), (ENTRY * (1 + X.EXIT_TARGET), "target"),
+                                    (ENTRY * (1 - X.EXIT_STOP) + 1, None), (ENTRY * (1 + X.EXIT_TARGET) - 1, None)])
 def test_line_edges_match_the_lab(px, why):
     """선에 정확히 닿은 값은 판다(≤ · ≥) — 검증 `exit_lines` 와 같은 경계."""
     assert X.exit_line_hit(ENTRY, px) == why
@@ -79,7 +82,7 @@ def test_line_edges_match_the_lab(px, why):
 def test_live_watch_sells_on_the_same_minute_and_reason_as_the_lab(seed, monkeypatch):
     """무작위 1분 경로 40개 — 실전 감시(09:06:03~09:59:03 현재가)가 검증 `exit_lines`(봉 종가 → 다음 봉 시가)와 같은 분·같은 이유."""
     rnd = random.Random(seed)
-    drift = -0.0015 if seed >= 30 else 0.0                                    # 30~39: 밀리는 날 — −5% 손절이 걸리는 경로
+    drift = -0.0015 if seed >= 30 else 0.0006 if seed >= 20 else 0.0          # 30~39 밀리는 날(손절) · 20~29 오르는 날(목표)
     closes, c = {}, ENTRY
     for k in range(70):
         c = round(c * (1 + rnd.gauss(drift, 0.0012)), 0)
@@ -107,7 +110,7 @@ def test_live_watch_sells_on_the_same_minute_and_reason_as_the_lab(seed, monkeyp
 def test_target_sells_when_it_is_reached_and_skips_ten(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes.update({20: round(ENTRY * 1.004), 21: round(ENTRY * 1.0052)})       # 21분 봉 종가가 +0.5% 넘음 → 09:22:03 매도
+    closes.update({20: UP - 60, 21: UP})                                       # 21분 봉 종가가 목표를 넘음 → 09:22:03 매도
     b = _hold(closes)
     r, clk, notes = _morning(p, b)
     q = X.IL.affordable(CASH, X.auction_limit(max(82_000.0, ENTRY)))
@@ -124,8 +127,8 @@ def test_target_sells_when_it_is_reached_and_skips_ten(p):
 def test_stop_sells_at_minus_two_percent(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes.update({k: round(ENTRY * 0.979) for k in range(30, 40)})           # −2.1% — 측정의 S20 이면 팔았을 값, 지금은 들고 있다
-    closes[40] = round(ENTRY * 0.949)                                         # −5.1% → 09:41:03
+    closes.update({k: round(ENTRY * 0.979) for k in range(30, 40)})           # −2.1% — 측정의 S20 이면 팔았을 값, −2.5% 선은 들고 있다
+    closes[40] = DN                                                            # 손절선 밑 → 09:41:03
     b = _hold(closes)
     r, clk, notes = _morning(p, b)
     assert [x[1] for x in b.placed] == ["085500", "094103"]
@@ -138,7 +141,7 @@ def test_nothing_is_decided_before_0906_and_unreadable_minutes_are_skipped(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
     closes.update({k: round(ENTRY * 0.97) for k in range(0, 5)})              # 09:00~09:04 −3% — LP 의무 전, 보지 않는다
-    closes.update({k: round(ENTRY * 1.006) for k in range(12, 15)})           # 12·13분 종가는 못 읽고 14분에 본다
+    closes.update({k: UP for k in range(12, 15)})           # 12·13분 종가는 못 읽고 14분에 본다
     b = _hold(closes, price_none={12, 13})
     r, clk, notes = _morning(p, b)
     assert min(t for t, k in b.reads if t >= "090000") == "090603"            # 08:55 은 장 전 기준가 조회
@@ -150,7 +153,7 @@ def test_late_wake_does_not_rush_through_missed_minutes(p):
     """늦게 깬 분(확인 시각 + 30초 넘음)은 건너뛴다 — 밀린 확인을 몰아서 옛 값으로 팔지 않는다."""
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes[10] = round(ENTRY * 1.006)                                         # 09:11:03 에 닿을 값 — 하지만 09:30 까지 늦었다
+    closes[10] = UP                                         # 09:11:03 에 닿을 값 — 하지만 09:30 까지 늦었다
     b = _hold(closes)
     r, clk, notes = _morning(p, b, clock=lambda: datetime(2026, 12, 14, 9, 30, 0))
     assert [x[1] for x in b.placed] == ["085500", "100000"]                   # 09:11 을 건너뛰고 10시에 판다
@@ -200,7 +203,7 @@ class _ExecFail(PathBroker):
 def test_entry_falls_back_to_holdings_avg(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes[30] = round(ENTRY * 1.006)
+    closes[30] = UP
     b = _ExecFail(closes, {K.CASH: 30}, cash=CASH + 45_577)                   # 체결내역 실패 → 잔고 매입단가
     r, clk, notes = _morning(p, b)
     assert [x[1] for x in b.placed][1] == "093103" and _st(p)["last_morning"]["exit_why"] == "target"
@@ -208,7 +211,7 @@ def test_entry_falls_back_to_holdings_avg(p):
 
 def test_no_entry_price_means_no_lines_and_a_critical(p):
     _seed(p, capital=AMOUNT, cash=CASH)
-    closes = {k: round(ENTRY * 1.01) for k in range(70)}
+    closes = {k: UP for k in range(70)}
     b = _ExecFail(closes, {K.CASH: 30}, cash=CASH + 45_577, avg=False)
     r, clk, notes = _morning(p, b)
     assert [x[1] for x in b.placed][1] == "100000"                           # 선 없이 10시
@@ -218,7 +221,7 @@ def test_no_entry_price_means_no_lines_and_a_critical(p):
 def test_line_sell_rejected_twice_falls_back_to_ten(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes[20] = round(ENTRY * 1.006)
+    closes[20] = UP
     b = _hold(closes, reject={("sell", X.LONG)})
     r, clk, notes = _morning(p, b)
     sells = [x for x in _places(b) if x[1] == "sell"]
@@ -231,7 +234,7 @@ def test_line_sell_rejected_twice_falls_back_to_ten(p):
 def test_line_sell_unknown_is_never_resent(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes[20] = round(ENTRY * 1.006)
+    closes[20] = UP
     b = _hold(closes, unknown={("sell", X.LONG)})
     r, clk, notes = _morning(p, b)
     assert len([x for x in _places(b) if x[1] == "sell"]) == 1
@@ -242,7 +245,7 @@ def test_line_sell_unknown_is_never_resent(p):
 def test_uncancelled_buy_skips_lines_and_goes_to_ten(p):
     """미체결 취소가 확인 안 된 날은 선을 보지 않는다 — 10시 길이 다시 취소하고 판다(늦은 체결까지)."""
     _seed(p, capital=AMOUNT, cash=CASH)
-    closes = {k: round(ENTRY * 1.01) for k in range(70)}
+    closes = {k: UP for k in range(70)}
     b = _hold(closes, cancel_fails=True)
     b.no_fill = set()
     b.oso.append({"ord_no": "9999999", "code": X.LONG, "qty": 1})            # 남은 미체결 한 건(취소 거부)

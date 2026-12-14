@@ -531,6 +531,62 @@ def test_trade_day_flow_uses_recorded_fills(paths):
     assert r["flow"]["how"] == "auto-withdrawal" and r["flow"]["amount"] == pytest.approx(-200_000, abs=1)
 
 
+def _days_to(last: str):
+    from datetime import date
+    return _days((date.fromisoformat(last) - date(2015, 1, 1)).days + 1)
+
+
+def test_money_market_distribution_is_performance_not_a_deposit(paths):
+    """★ 12-14 — 488770 연 1회 분배: 분배락일(12-14) 가격 하락 → 지급일(12-17) 현금 입금. 입금으로 보면 하락만 남아
+    성과 지수가 영구히 ~3% 낮다(낙폭 예산이 비중을 깎는다). 분배금으로 보면 세금만큼만 낮다. 쓰는 쪽(held_hist)·읽는 쪽 둘 다."""
+    days = _days_to("2023-12-17")
+    i = {d: n for n, d in enumerate(days)}
+    d0, d1, d2 = "2023-12-11", "2023-12-14", "2023-12-17"
+    cash, net = 104_716.0, 96_500.0                                  # 세후 분배금(3,803원 × 30 × 0.846 ≈ 96,500)
+    notes = Notes()
+
+    def decide(d, px, extra=0.0):
+        hold = [{"symbol": K.CASH, "qty": 30, "cur": px, "name": "x", "avg": 0}]
+        return run(LV.phase_decide(FakeMarket(days[:i[d] + 1], d), FakeBroker(holdings=hold, equity=(30 * px + cash + extra, 0.0)),
+                                   notes, datetime.fromisoformat(d + "T15:50:00"), *paths))
+
+    decide(d0, 106_470.0)
+    r1 = decide(d1, 102_695.0)                                       # 분배락 — 가격만 내려간다(입출금 없음)
+    assert r1["flow"]["how"] == "none"
+    st = json.loads(paths[0].read_text(encoding="utf-8"))
+    assert [h[0] for h in st["held_hist"]] == [d0, d1] and st["held_hist"][0][1] == {K.CASH: 30 * 106_470}
+    r2 = decide(d2, 102_700.0, extra=net)
+    assert r2["flow"]["how"] == "distribution" and r2["flow"]["amount"] == 0
+    st = json.loads(paths[0].read_text(encoding="utf-8"))
+    idx0, idx2 = st["navs"][0][1], st["navs"][-1][1]
+    assert idx2 / idx0 - 1 == pytest.approx((30 * 102_700 + cash + net) / (30 * 106_470 + cash) - 1)   # 세금만큼(≈ −0.5%)
+    assert idx2 / idx0 > 0.99 and r2["exposure"] == 1.0
+    assert any("머니마켓액티브 분배금" in m for _, m in notes.msgs)
+
+
+def test_money_market_distribution_after_selling_it_still_counts(paths):
+    """지급일 전에 머니마켓을 다 팔아도(재진입) 받을 권리는 기준일 보유 — 최근 판단의 보유 평가액(held_hist)으로 잡는다."""
+    days = _days_to("2023-12-17")
+    i = {d: n for n, d in enumerate(days)}
+    d1, d2 = "2023-12-15", "2023-12-16"
+    hold1 = [{"symbol": K.CASH, "qty": 30, "cur": 113000, "name": "x", "avg": 0}]
+    run(LV.phase_decide(FakeMarket(days[:i[d1] + 1], d1), FakeBroker(holdings=hold1, equity=(3_400_000.0, 0.0)), Notes(),
+                        datetime.fromisoformat(d1 + "T15:50:00"), *paths))
+    st = json.loads(paths[0].read_text(encoding="utf-8"))
+    st["pending"] = {"decided_on": d1, "w": 1.0, "reason": "t"}
+    paths[0].write_text(json.dumps(st), encoding="utf-8")
+    b = FakeBroker(holdings=hold1, equity=(3_400_000.0, 0.0))
+    run(LV.phase_trade(b, Notes(), datetime.fromisoformat(d2 + "T08:50:00"), PRICES, *paths, dry_run=False))
+    st = json.loads(paths[0].read_text(encoding="utf-8"))
+    after = LV.F.apply_trades(st["acct"]["snap"], st["last_trade"]["fills"])
+    assert after["q"].get(K.CASH, 0) == 0                            # 머니마켓은 다 팔았다
+    hold2 = [{"symbol": c, "qty": q, "cur": PRICES[c], "name": "x", "avg": 0} for c, q in after["q"].items() if q > 0]
+    nav2 = after["cash"] + sum(h["qty"] * h["cur"] for h in hold2) + 96_500
+    r = run(LV.phase_decide(FakeMarket(days[:i[d2] + 1], d2), FakeBroker(holdings=hold2, equity=(nav2, 0.0)), Notes(),
+                            datetime.fromisoformat(d2 + "T15:50:00"), *paths))
+    assert r["flow"]["how"] == "distribution"
+
+
 def test_declared_deposit_is_applied(paths):
     """운용자가 입금(SK이노 매도 대금 등)을 기록하면 다음 판단에서 성과 지수에 안 섞인다."""
     hold = [{"symbol": K.CASH, "qty": 30, "cur": 113000, "name": "x", "avg": 0}]

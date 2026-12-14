@@ -59,6 +59,37 @@ def test_gain_is_auto_deposit_unless_it_looks_like_a_distribution():
     assert how == "declared" and flow == 142_200                    # 운용자 기록이 있으면 그것만
 
 
+def test_money_market_distribution_window_and_cap():
+    """12-14 — 현금 자리 488770 연 1회 분배(기준일 12-15 → 지급 12-17 무렵): 12-15~12-24 · 평가액의 6% 이하면 분배금."""
+    assert F.CASH_CODE == K.CASH and F.BASE_CODE == K.BASE
+    snap = F.snapshot(_hold(0, 0, 30, 102_695), 30 * 102_695 + 104_716, CODES)
+    now = _hold(0, 0, 30, 102_700)
+    nav = 30 * 102_700 + 104_716
+    flow, how, resid = F.detect_flow(snap, now, nav + 96_500, False, day="2026-12-17")
+    assert how == "distribution" and flow == 0 and resid == pytest.approx(96_500)        # 평가액의 3.1% — KODEX200 의 3% 로는 못 잡는다
+    assert 96_500 > F.DIST_MAX_PCT * 30 * 102_700
+    for day in ("2026-12-14", "2026-12-25", "2026-11-17", "2027-01-05"):
+        assert F.detect_flow(snap, now, nav + 96_500, False, day=day)[1] == "auto-deposit", day
+    assert F.detect_flow(snap, now, nav + 200_000, False, day="2026-12-17")[1] == "auto-deposit"   # 6.5% — 분배금이 아니다
+    assert F.dist_codes("2026-12-17") == [K.CASH] and F.dist_codes("2027-05-04") == [K.BASE] and F.dist_codes("2026-12-10") == []
+    # KODEX200 창은 그대로 — 머니마켓만 들고 있는 5월 초 입금은 입금
+    assert F.detect_flow(snap, now, nav + 50_000, False, day="2027-05-04")[1] == "auto-deposit"
+
+
+def test_money_market_distribution_after_selling_uses_recent_holding():
+    """지급일 전에 다 팔았어도 받을 권리는 남는다 — 오늘 구성엔 없고 최근 판단 때 보유(held)로 잡는다."""
+    snap = F.snapshot(_hold(0, 0, 30, 102_695), 30 * 102_695 + 104_716, CODES)
+    trades = [{"side": "sell", "code": K.CASH, "fill_qty": 30, "fill_price": 102_700.0},
+              {"side": "buy", "code": K.BASE, "fill_qty": 35, "fill_price": 89_000.0}]
+    after = F.apply_trades(snap, trades)
+    hold_now = _hold(35, 89_000, 0, 0)
+    nav = after["cash"] + 35 * 89_000 + 96_500
+    assert F.detect_flow(snap, hold_now, nav, True, trades=trades, day="2026-12-17")[1] == "auto-deposit"
+    held = F.held_values(snap)
+    assert held == {K.CASH: 30 * 102_695}
+    assert F.detect_flow(snap, hold_now, nav, True, trades=trades, day="2026-12-17", held=held)[1] == "distribution"
+
+
 def test_trade_day_uses_fills_to_detect_flows():
     """★ 매매가 있던 날도 체결 기록으로 계산 — 머니마켓 34주 팔고 KODEX200 40주 산 날 30만원 출금을 잡는다."""
     snap = F.snapshot(_hold(0, 0, 34, 105_900), 3_647_500, CODES)

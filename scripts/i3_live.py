@@ -298,8 +298,16 @@ async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: da
     traded_since = bool(acct_base) and st.get("traded_on", "") > acct_base["date"]
     last_trade = st.get("last_trade") or {}
     trades = (last_trade.get("fills") if traded_since and last_trade.get("date", "") > acct_base["date"] else None)
+    # 최근 판단 때 보유 평가액(분배금 받을 권리 — 지급일 전에 팔았어도, 12-14). 기록이 없으면 어제 구성에서 시작.
+    held_hist = [h for h in st.get("held_hist", []) if h[0] < today]
+    if not held_hist and acct_base:
+        held_hist = [[acct_base["date"], F.held_values(acct_base["snap"])]]
+    held: dict[str, float] = {}
+    for _, vals in held_hist[-F.HELD_KEEP:]:
+        for c, v in vals.items():
+            held[c] = max(held.get(c, 0.0), float(v))
     flow, how, resid = F.detect_flow(acct_base["snap"] if acct_base else None, hold, nav, traded_since, declared,
-                                     trades, today)
+                                     trades, today, held)
     idx, units = F.apply_flow(acct_base["index"] if acct_base else None,
                               acct_base["units"] if acct_base else None, nav, flow)
     for f in declared_rows:
@@ -319,6 +327,7 @@ async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: da
         rec["exp_cash"] = round(reserved)          # 실험 몫 현금(I3 자산에서 뺀 값) — 0 이면 옛 기록과 같게 적지 않는다
     st["navs"] = navs[-600:]
     st["acct"] = {"date": today, "snap": F.snapshot(hold, nav, (K.BASE, K.CASH)), "index": idx, "units": units}
+    st["held_hist"] = (held_hist + [[today, {c: round(v) for c, v in F.held_values(st["acct"]["snap"]).items()}]])[-F.HELD_KEEP:]
     st["last_decision"] = rec
     if need:
         # prev_w = 계좌가 실제로 들고 있는 목표(마지막으로 **매매된** 판단의 w). 아직 매매 안 된 대기 판단을 덮어쓰면 그 대기
@@ -341,7 +350,8 @@ async def phase_decide(market: Market, broker: Broker, notify: Notifier, now: da
         await notify(f"ℹ️ [I3] 입금으로 보고 자동 반영 — +{resid:,.0f}원(입금·I3 밖 종목 매도 대금). 성과 지수 영향 없음. "
                      f"분배금이었다면 알려 달라")
     elif how == "distribution":
-        await notify(f"ℹ️ [I3] KODEX200 분배금으로 보고 성과에 포함 — +{resid:,.0f}원")
+        names = "·".join(F.DIST_NAMES.get(c, c) for c in F.dist_codes(today))
+        await notify(f"ℹ️ [I3] {names} 분배금으로 보고 성과에 포함 — +{resid:,.0f}원 (입금이었다면 알려 달라)")
     return rec
 
 

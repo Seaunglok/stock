@@ -10,8 +10,10 @@
   들어감   +1 → TIGER 200 · −1 → KODEX 인버스. 08:55 시가 동시호가에 지정가 = max(전일 종가, 장 전 현재가) × 1.05(호가 올림 —
            동시호가는 시가 한 값에 체결, 밤 갭이 +5% 넘게 위로 열린 날만 안 산다), 수량 = 몫 현금 안 정수.
            09:00:45 잔고 확인 · 안 산 미체결은 취소(장중에 늦게 체결되지 않게).
-  나옴     10:00 장중 시장가 매도 → 10:01 체결 대조·장부. **하루를 넘기지 않는다**(못 팔면 critical · 다음 날 08:50 시가 매도 ·
-           그날 아침 매수 안 함).
+  나옴     **12-15~ 손절·목표 선**(운용자 12-14 · `lab_morning_stop`): 09:06:03~09:59:03 매 분 현재가가 체결가 −2% 이하(손절)
+           또는 +0.5% 이상(목표)이면 그때 장중 시장가 매도 → 15초 뒤 장부. 안 닿으면 10:00 장중 시장가 매도 → 10:01 체결 대조·장부.
+           (흐름을 따라가는 추적 매도·11시까지 들고 가기는 `lab_morning_exit` 에서 통과 없음.)
+           **하루를 넘기지 않는다**(못 팔면 critical · 다음 날 08:50 시가 매도 · 그날 아침 매수 안 함).
   손실 한도 아침 단계가 사기 전에 본다(몫 현금 ≤ 넣은 돈의 85% → 멈춤). 몫 넣기(+)는 옛 마감 단계만 처리한다.
   주문 응답 확실한 거부면 20초 뒤 한 번 다시 · **509247(파생상품 ETF 거래신청 없음 — 계좌 설정)은 다시 내지 않는다** · 불명은 잔고로.
 
@@ -79,6 +81,7 @@ import i3_core as K  # noqa: E402
 import i3_fills as FL  # noqa: E402
 import i3_flows as F  # noqa: E402
 import i3_live as IL  # noqa: E402
+import lab_morning_stop as MX  # noqa: E402 — 손절·목표 선은 검증 모듈의 값 그대로(실전 == 검증)
 import market_session as MS  # noqa: E402
 
 # ── 선언 (12-07 · 12-08 운용자) ───────────────────────────────────────────────
@@ -86,6 +89,14 @@ NAME = "N4 아침매매"               # 12-11 까지 "N3 종가매매" — 체�
 RULE = "N4 아침"                  # history.csv 의 rule 열(12-14~) — 비어 있으면 옛 종가매매 행
 MORNING_ON = "2026-12-14"         # 아침 매매 첫날(12-11 운용자 "바꾸자")
 MORNING_LIMIT_PCT = 0.05          # 시가 동시호가 매수 지정가 = 기준가 × 1.05 — 밤 갭이 +5% 넘게 위로 열린 날만 안 산다
+# 손절·목표 선(12-14 운용자 "안전장치로 손절라인은 있어야하고, 10시이전라도 목표 퍼센트 되면 파는게" → `lab_morning_stop`
+# 선언 d04748c → 측정: 손절 S20 — 허용(거래당 −1bp) 안에 든 유일한 선 · 목표 P05 — 세 조건 통과). 12-15 아침부터.
+EXIT_STOP = MX.STOPS["S20"]       # 체결가(시가) −2.0% 이하면 판다
+EXIT_TARGET = MX.TARGETS["P05"]   # 체결가(시가) +0.5% 이상이면 판다
+EXIT_CHECK_FROM = MX.CHECK_FROM   # 개장+5분 봉 종가부터 본다 — 첫 매도 09:06(09:00~09:05 는 ETF LP 호가 의무가 없다)
+EXIT_POLL_LAG_S = 3               # 매 분 경계 3초 뒤 현재가 = 직전 봉 종가(검증의 '봉 종가로 보고 다음 봉 시가')
+EXIT_LATE_S = 30                  # 확인 시각보다 이만큼 넘게 늦게 깼으면 그 분은 건너뛴다(밀린 확인을 몰아서 하지 않는다)
+EXIT_TXT = {"stop": "손절", "target": "목표", "time": "10시"}
 NEED_SIGNUP = "509247"            # 키움「파생상품 ETF 거래신청 등록 후 주문이 가능합니다.」— 계좌 설정, 다시 내도 같다(12-11)
 JOURNAL_POLL_S = 15.0             # 아침 일지를 기다리는 간격
 JOURNAL_SLACK = timedelta(minutes=3)   # 아침 일지를 매수 시각 3분 전까지 기다린다
@@ -112,7 +123,8 @@ HIST_FILE = DATA_DIR / "history.csv"
 LOG_DIR = _ROOT / "logs" / "exp"
 HIST_COLS = ["date", "n3", "n3_conf", "side", "buy_qty", "buy_price", "night_pnl", "cash", "position", "equity",
              "capital", "ret_pct", "floor", "note",
-             "n4", "n4_conf", "sell_price", "day_pnl", "rule"]      # 12-11 아침 매매 열 — 뒤에 붙여 옛 행은 빈칸
+             "n4", "n4_conf", "sell_price", "day_pnl", "rule",      # 12-11 아침 매매 열 — 뒤에 붙여 옛 행은 빈칸
+             "exit_why", "exit_at"]                                   # 12-14 손절·목표 선 — stop·target·time 과 판 시각
 
 log = logging.getLogger("exp")
 _ARGS: dict = {}
@@ -746,9 +758,88 @@ async def _cancel_open_buys(code: str, outstanding, cancel, notify: IL.Notifier,
     return {"outstanding": rows, "cancels": res, "ok": all(x["status"] == "ok" for x in res)}
 
 
+def exit_line_hit(entry: float, price: float, stop: float = EXIT_STOP, target: float = EXIT_TARGET) -> str | None:
+    """손절·목표 선 — `lab_morning_stop.exit_lines` 와 같은 비교(손절을 먼저 본다). 선은 체결가(시가) 기준 고정."""
+    if price <= entry * (1 - stop):
+        return "stop"
+    if price >= entry * (1 + target):
+        return "target"
+    return None
+
+
+async def _entry_price(broker: IL.Broker, u: dict, code: str, mid: list[dict] | None) -> tuple[float, str]:
+    """오늘 시가 매수의 체결가 — 체결내역(정산과 같은 해석 `i3_fills.parse_fills`) → 안 되면 잔고 매입단가. 못 읽으면 (0, '')."""
+    try:
+        pf = FL.parse_fills(await broker.executions(u["date"].replace("-", "")), code, "매수", u["at"])
+        if pf and pf[1] > 0 and pf[2] > 0:
+            return float(pf[2]), "체결내역"
+    except Exception as e:      # noqa: BLE001
+        log.warning("[morning] 체결내역으로 매수가를 못 읽음: %s", e)
+    avg = next((float(h.get("avg") or 0) for h in (mid or []) if h["symbol"] == code), 0.0)
+    return (avg, "잔고 매입단가") if avg > 0 else (0.0, "")
+
+
+async def _watch_lines(u: dict, st: dict, path: Path, broker: IL.Broker, ses: MS.Session, code: str, entry: float,
+                       day, sleep_until: Sleep, clock: Callable[[], datetime] | None) -> dict | None:
+    """09:06:03 ~ 09:59:03 매 분 현재가 — 손절·목표 선에 닿으면 {'why','at','price'}, 끝까지 안 닿으면 None(10:00 매도).
+    현재가를 못 읽은 분은 건너뛴다(선 판단 없음 — 10:00 매도는 그대로). clock 이 있으면 늦게 깬 분을 건너뛴다."""
+    lines = {"entry": entry, "stop": round(entry * (1 - EXIT_STOP), 2), "target": round(entry * (1 + EXIT_TARGET), 2),
+             "misses": 0, "skipped": 0}
+    u["lines"] = lines
+    XL.save(st, path)
+    base = datetime.combine(day, ses.open)
+    last = int(MS.MORNING_SELL_FROM_OPEN.total_seconds() // 60) - 1     # 59 — 그 봉 종가에 닿으면 10:00 매도와 같다
+    for k in range(EXIT_CHECK_FROM, last):
+        when = base + timedelta(minutes=k + 1, seconds=EXIT_POLL_LAG_S)
+        if clock is not None and clock() > when + timedelta(seconds=EXIT_LATE_S):
+            lines["skipped"] += 1
+            continue
+        await sleep_until(when.time())
+        px = await broker.price(code)
+        if not px:
+            lines["misses"] += 1
+            continue
+        why = exit_line_hit(entry, float(px))
+        if why:
+            return {"why": why, "at": when.strftime("%H%M%S"), "price": float(px)}
+    return None
+
+
+async def _sell_on_line(u: dict, st: dict, path: Path, broker: IL.Broker, notify: IL.Notifier, pause: Pause,
+                        hit: dict, today: str) -> bool:
+    """선에 닿음 — 든 실험 몫 ETF 전부 장중 시장가. True = 받아졌거나 불명(다시 내지 않는다 — 정산이 잔고로 본다) ·
+    False = 계좌 조회 실패·확실한 거부 → 10:00 매도 길이 잔고를 다시 보고 판다."""
+    u["exit"] = hit
+    what = EXIT_TXT[hit["why"]]
+    hold = None
+    for _ in range(3):                                  # 계좌 조회가 잠깐 안 되면 10초 간격 3번
+        hold = await broker.holdings()
+        if hold is not None:
+            break
+        await pause(10.0)
+    if hold is None:
+        XL.save(st, path)
+        await notify(f"🚨 [실험] {today} {what} 선에 닿았는데({hit['price']:,.0f}) 계좌 조회 실패 — 10시에 다시 보고 판다",
+                     critical=True)
+        return False
+    if not any(account_qty(hold)[0].values()):
+        XL.save(st, path)
+        return False
+    await _sell_morning(u, st, path, broker, notify, pause, hold, hit["at"], what=f"{what} 매도")
+    sts = [o[2] for o in u["sell"]["orders"]]
+    if sts and (all(s == "ok" for s in sts) or "unknown" in sts):
+        await pause(SETTLE_PAD_S)
+        return True
+    u["sell_on_line_rejected"] = u.pop("sell")
+    XL.save(st, path)
+    await notify(f"🚨 [실험] {today} {what} 매도가 거부됐다({sts}) — 10시에 다시 판다", critical=True)
+    return False
+
+
 async def _sell_morning(u: dict, st: dict, path: Path, broker: IL.Broker, notify: IL.Notifier, pause: Pause,
-                        hold: list[dict], at: str) -> None:
-    """10:00 — 든 실험 몫 ETF 전부 장중 시장가. 확실한 거부(509247 제외)면 BUY_RETRY_S 뒤 한 번만 다시 · 불명은 다시 내지 않는다."""
+                        hold: list[dict], at: str, what: str = "10시 매도") -> None:
+    """10:00(또는 손절·목표 선) — 든 실험 몫 ETF 전부 장중 시장가. 확실한 거부(509247 제외)면 BUY_RETRY_S 뒤 한 번만 다시 ·
+    불명은 다시 내지 않는다."""
     qty, px = account_qty(hold)
     sells = {c: q for c, q in qty.items() if q > 0}
     u["sell"] = {"at": at, "before": qty, "ref": px, "orders": [], "reasons": {}, "status": "sending"}
@@ -757,7 +848,7 @@ async def _sell_morning(u: dict, st: dict, path: Path, broker: IL.Broker, notify
         resp = await broker.place("sell", c, q)
         s, why = IL.order_status(resp), IL.order_reason(resp)
         if s == "rejected" and NEED_SIGNUP not in why:
-            await notify(f"⚠️ [실험] 10시 매도 {NAMES[c]} {q}주 거부 — {why or '사유 없음'} · {BUY_RETRY_S:.0f}초 뒤 한 번 다시",
+            await notify(f"⚠️ [실험] {what} {NAMES[c]} {q}주 거부 — {why or '사유 없음'} · {BUY_RETRY_S:.0f}초 뒤 한 번 다시",
                          critical=True)
             await pause(BUY_RETRY_S)
             resp = await broker.place("sell", c, q)
@@ -774,10 +865,12 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
                         hist: Path = HIST_FILE, i3_state: Path = IL.STATE_FILE, asker=None, dry_run: bool = True,
                         halt: bool = False, session: MS.Session | None = None, sleep_until: Sleep = _no_sleep,
                         pause: Pause = _no_pause, outstanding=None, cancel=None,
-                        closed: frozenset[str] | set[str] = frozenset()) -> dict:
+                        closed: frozenset[str] | set[str] = frozenset(),
+                        clock: Callable[[], datetime] | None = None) -> dict:
     """asker(now) → {'row': {'direction': ±1, 'confidence': %, 'reason': …}} — 실전은 `llm_news_n4.run`(아침 일지를 기다린 뒤).
     outstanding(code) → [{ord_no, qty}] | None(모름) · cancel(ord_no, code, qty) → 응답 — 실전은 `order_probe` 의 같은 길
-    (ka10075 미체결 · MCP cancel_order). closed = 일정 파일의 휴장일(`market_session.closed_days`)."""
+    (ka10075 미체결 · MCP cancel_order). closed = 일정 파일의 휴장일(`market_session.closed_days`).
+    clock = 지금 시각(실전 datetime.now — 손절·목표 확인에서 늦게 깬 분을 건너뛴다, 시험은 None)."""
     today = now.strftime("%Y-%m-%d")
     ses = session or MS.Session(today)
     st = XL.load(path)
@@ -846,7 +939,7 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
     if dry_run:
         row = await _record_day(st, path, hist, today, key="last_morning", **base, note="모의 — 주문 미전송")
         await notify(f"[실험 {tag}] {today} Claude N4 {side:+d}({conf}%) → 시가에 {_side_txt(side)} 약 {cash:,.0f}원어치 → "
-                     f"{ses.morning_sell_at:%H:%M} 매도 (주문 안 보냄)")
+                     f"손절 −{EXIT_STOP:.1%}·목표 +{EXIT_TARGET:.1%} 아니면 {ses.morning_sell_at:%H:%M} 매도 (주문 안 보냄)")
         return {"dry_run": True, **row}
     # 개장 5분 전 — 시가 동시호가 안 · I3 매매(08:50 잔고로 수량을 정한다) 뒤
     await sleep_until(ses.morning_buy_at)
@@ -880,6 +973,7 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
     XL.save(st, path)                                   # 주문 전에 적는다 — 주문 뒤 죽어도 '정산 전'이 남는다
     await _send_buy(u, st, path, broker, notify, pause, tcode, cash, what="시가 매수", limit_of=auction_limit)
     b = u["buy"]
+    on_line = False                                     # 손절·목표 선에서 팔았다(10:00 매도 안 함)
     if b["status"] != "rejected":
         # 시가 체결 뒤(09:00:45) — 산 수량 · 지정가 위로 열려 안 산 주문은 취소(장중에 늦게 체결되지 않게)
         await sleep_until(ses.settle_at)
@@ -897,6 +991,18 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
         if u["bought"] == 0 and c["ok"]:
             log.info("[morning] 시가 체결 없음 — 지정가 %s 위로 열림(취소 %s건)", lim, len(c["cancels"]))
         else:
+            # 09:06~09:59 — 손절·목표 선(12-14). 취소가 확인된 날만(취소 못 한 주문이 남았으면 10:00 길이 다시 취소하고 판다)
+            if u["bought"]:
+                entry, src = await _entry_price(broker, u, tcode, mid)
+                if entry <= 0:
+                    await notify(f"⚠️ [실험] {today} {NAMES[tcode]} 매수 체결가를 못 읽어 손절·목표 선 없이 "
+                                 f"{ses.morning_sell_at:%H:%M} 에 판다 — HTS 확인", critical=True)
+                elif c["ok"]:
+                    u["entry_src"] = src
+                    hit = await _watch_lines(u, st, path, broker, ses, tcode, entry, now.date(), sleep_until, clock)
+                    if hit:
+                        on_line = await _sell_on_line(u, st, path, broker, notify, pause, hit, today)
+        if not on_line and not (u["bought"] == 0 and c["ok"]):
             # 10:00 — 장중 시장가 매도(든 것 전부 · 취소 못 한 주문이 그사이 체결됐어도 판다)
             await sleep_until(ses.morning_sell_at)
             if not c["ok"]:
@@ -928,12 +1034,17 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
     if r.get("left"):
         note += f" · 10시 매도 안 끝남 {r['left']}"
     pnl = r.get("day_pnl")
+    traded = bought and r.get("buy_price") and r.get("sell_price")
+    ex = u.get("exit") if on_line else None
+    exit_why = ex["why"] if ex else ("time" if traded else "")
+    exit_at = ex["at"] if ex else ((u.get("sell") or {}).get("at", "") if traded else "")
+    exit_txt = (f"{EXIT_TXT[ex['why']]} {ex['at'][:2]}:{ex['at'][2:4]}" if ex
+                else f"{ses.morning_sell_at:%H:%M}" if ses.shifted else "10시")
     row = await _record_day(st, path, hist, today, key="last_morning", **base, buy_qty=bought,
                             buy_price=r.get("buy_price") or "", sell_price=r.get("sell_price") or "",
-                            day_pnl="" if pnl is None else pnl, note=note)
-    traded = bought and r.get("buy_price") and r.get("sell_price")
+                            day_pnl="" if pnl is None else pnl, note=note, exit_why=exit_why, exit_at=exit_at)
     await notify(f"[실험 {tag}] {today} Claude N4 {side:+d}({conf}% · {str(ans.get('reason', ''))[:80]}) → "
-                 + (f"시가 {NAMES[tcode]} {bought}주 @{r['buy_price']:,.0f} → 10시 @{r['sell_price']:,.0f}" if traded
+                 + (f"시가 {NAMES[tcode]} {bought}주 @{r['buy_price']:,.0f} → {exit_txt} @{r['sell_price']:,.0f}" if traded
                     else f"매수 없음({note})" if not bought else f"{NAMES[tcode]} {bought}주 — {note}")
                  + (f" · {pnl:+,}원" if pnl is not None and bought else "")
                  + f" · 몫 평가 {row['equity']:,}원" + (f"({row['ret_pct']:+.2f}%)" if row["ret_pct"] != "" else ""))
@@ -1024,7 +1135,8 @@ async def _run_phase(phase: str) -> int:
         import order_probe as OP                          # 미체결(ka10075)·취소(MCP cancel_order) — 12-11 점검과 같은 길
         res = await phase_morning(IL.KiwoomMarket(), broker, _notify, now, asker=_n4_asker(ses), dry_run=dry, halt=halt,
                                   session=ses, sleep_until=_sleep_until, pause=asyncio.sleep,
-                                  outstanding=OP._outstanding, cancel=OP._cancel, closed=_closed_days())
+                                  outstanding=OP._outstanding, cancel=OP._cancel, closed=_closed_days(),
+                                  clock=datetime.now)
     else:
         if now.time() < ses.close_ask_at:
             secs = MS.wait_seconds(now, ses.close_ask_at, MAX_EARLY_WAIT)

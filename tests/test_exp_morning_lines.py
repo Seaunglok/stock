@@ -1,0 +1,238 @@
+"""실험 몫 아침 매매 손절·목표 선(12-14 운용자 "안전장치로 손절라인은 있어야하고, 10시이전라도 목표 퍼센트 되면") —
+`lab_morning_stop` 측정(S20 · P05)을 실전 `exp_live` 가 같은 규칙으로 쓰는가. 가짜 계좌는 매 분 경계 뒤 현재가 = 직전 봉 종가."""
+from __future__ import annotations
+
+import random
+import sys
+from datetime import datetime, time
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+for _p in (str(_ROOT), str(_ROOT / "scripts"), str(Path(__file__).parent)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import exp_live as X  # noqa: E402
+import i3_core as K  # noqa: E402
+import lab_morning_stop as MX  # noqa: E402
+import market_session as MS  # noqa: E402
+from test_exp_live import AMOUNT, PX, _places, _seed, _st, asker, p, run  # noqa: E402,F401
+from test_exp_morning import CASH, DAY, MBroker, _hist, _morning  # noqa: E402
+
+ENTRY = PX[X.LONG]          # 시가 동시호가 = 현재가에 산다(MBroker.AUCTION)
+
+
+class PathBroker(MBroker):
+    """분마다 값이 바뀌는 계좌 — 시계가 HH:MM:03 이면 현재가 = 그 앞 봉(개장 뒤 k = 분−1) 종가. 시장가 매도는 그 값에 체결."""
+
+    def __init__(self, closes: dict[int, float], *a, price_none=(), exec_fail=False, avg=True, **kw):
+        super().__init__(*a, **kw)
+        self.closes, self.price_none, self.reads = closes, set(price_none), []
+        self.exec_fail, self.avg_ok = exec_fail, avg
+
+    async def price(self, code):
+        k = int(self.tm[:2]) * 60 + int(self.tm[2:4]) - 9 * 60 - 1
+        self.reads.append((self.tm, k))
+        if k in self.price_none:
+            return None
+        if k >= 0:
+            v = self.closes.get(k, ENTRY)
+            self.px[code] = v
+            return v
+        return self.px.get(code)
+
+    async def holdings(self):
+        h = await super().holdings()
+        if h is not None and self.avg_ok:
+            for x in h:
+                if x["symbol"] == X.LONG:
+                    x["avg"] = ENTRY
+        return h
+
+
+def _hold(closes, **kw):
+    return PathBroker(closes, {K.CASH: 30}, cash=CASH + 45_577, **kw)
+
+
+# ─── 실전 == 검증 ─────────────────────────────────────────────────────────────
+def test_lines_are_the_measured_ones():
+    assert (X.EXIT_STOP, X.EXIT_TARGET, X.EXIT_CHECK_FROM) == (MX.STOPS["S20"], MX.TARGETS["P05"], MX.CHECK_FROM) == \
+        (0.02, 0.005, 5)
+    assert MS.MORNING_SELL_FROM_OPEN.total_seconds() // 60 == MX.DEADLINE == 60
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_live_watch_sells_on_the_same_minute_and_reason_as_the_lab(seed, monkeypatch):
+    """무작위 1분 경로 40개 — 실전 감시(09:06:03~09:59:03 현재가)가 검증 `exit_lines`(봉 종가 → 다음 봉 시가)와 같은 분·같은 이유."""
+    rnd = random.Random(seed)
+    closes, c = {}, ENTRY
+    for k in range(70):
+        c = round(c * (1 + rnd.gauss(0, 0.0012)), 0)
+        closes[k] = c
+    bars, prev = {}, ENTRY
+    for k in range(70):
+        bars[k] = {"o": prev, "h": max(prev, closes[k]), "l": min(prev, closes[k]), "c": closes[k]}
+        prev = closes[k]
+    lab = MX.exit_lines(bars, X.EXIT_STOP, X.EXIT_TARGET)
+    monkeypatch.setattr(X.XL, "save", lambda st, path: None)
+    b = _hold(closes)
+    from test_exp_live import Clock
+    clk = Clock(b)
+    hit = run(X._watch_lines({}, {}, None, b, MS.Session(DAY), X.LONG, ENTRY, datetime(2026, 12, 14).date(),
+                             clk.until, None))
+    if lab[2] == "time" or lab[1] == MX.DEADLINE:      # 59분 봉 종가에 닿으면 검증도 10:00 시가에 판다 — 실전은 10시 매도(같은 값·시각)
+        assert hit is None
+    else:
+        assert hit is not None and hit["why"] == lab[2]
+        assert int(hit["at"][2:4]) == lab[1] and hit["at"][:2] == "09"         # 판 분 = 검증의 '다음 봉'
+        assert hit["price"] == closes[lab[1] - 1]
+
+
+# ─── 하루 흐름 ───────────────────────────────────────────────────────────────
+def test_target_sells_when_it_is_reached_and_skips_ten(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes.update({20: round(ENTRY * 1.004), 21: round(ENTRY * 1.0052)})       # 21분 봉 종가가 +0.5% 넘음 → 09:22:03 매도
+    b = _hold(closes)
+    r, clk, notes = _morning(p, b)
+    q = X.IL.affordable(CASH, X.auction_limit(max(82_000.0, ENTRY)))
+    assert _places(b)[1:] == [("place", "sell", X.LONG, q, None)]
+    assert [x[1] for x in b.placed] == ["085500", "092203"]
+    assert ("until", "10:00:00") not in clk.calls and clk.calls[-1] == ("pause", X.SETTLE_PAD_S)
+    h = _hist(p)[-1]
+    assert (h["exit_why"], h["exit_at"]) == ("target", "092203") and float(h["sell_price"]) == closes[21]
+    st = _st(p)
+    assert "unsettled" not in st and "position" not in st
+    assert not notes.crit() and "목표 09:22" in notes.msgs[-1][1]
+
+
+def test_stop_sells_at_minus_two_percent(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes.update({k: round(ENTRY * 0.985) for k in range(30, 40)})
+    closes[40] = round(ENTRY * 0.979)                                         # −2.1% → 09:41:03
+    b = _hold(closes)
+    r, clk, notes = _morning(p, b)
+    assert [x[1] for x in b.placed] == ["085500", "094103"]
+    h = _hist(p)[-1]
+    assert h["exit_why"] == "stop" and int(h["day_pnl"]) < 0
+    assert "손절 09:41" in notes.msgs[-1][1]
+
+
+def test_nothing_is_decided_before_0906_and_unreadable_minutes_are_skipped(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes.update({k: round(ENTRY * 0.97) for k in range(0, 5)})              # 09:00~09:04 −3% — LP 의무 전, 보지 않는다
+    closes.update({k: round(ENTRY * 1.006) for k in range(12, 15)})           # 12·13분 종가는 못 읽고 14분에 본다
+    b = _hold(closes, price_none={12, 13})
+    r, clk, notes = _morning(p, b)
+    assert min(t for t, k in b.reads if t >= "090000") == "090603"            # 08:55 은 장 전 기준가 조회
+    assert [x[1] for x in b.placed] == ["085500", "091503"]
+    assert _st(p)["last_morning"]["exit_why"] == "target"
+
+
+def test_late_wake_does_not_rush_through_missed_minutes(p):
+    """늦게 깬 분(확인 시각 + 30초 넘음)은 건너뛴다 — 밀린 확인을 몰아서 옛 값으로 팔지 않는다."""
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[10] = round(ENTRY * 1.006)                                         # 09:11:03 에 닿을 값 — 하지만 09:30 까지 늦었다
+    b = _hold(closes)
+    r, clk, notes = _morning(p, b, clock=lambda: datetime(2026, 12, 14, 9, 30, 0))
+    assert [x[1] for x in b.placed] == ["085500", "100000"]                   # 09:11 을 건너뛰고 10시에 판다
+    assert min(t for t, _ in b.reads if t >= "090000") == "093003"
+    assert _st(p)["last_morning"]["exit_why"] == "time"
+
+
+class _Gap(PathBroker):
+    """장 전 현재가 = 전일 종가 · 시가는 갭(12-14 실측: 78,600 → 시가 79,950, +1.7%) — 매수는 시가에 체결."""
+
+    def __init__(self, open_px, *a, **kw):
+        super().__init__(*a, **kw)
+        self.open_px = open_px
+
+    async def place(self, side, code, qty, price=None):
+        if side == "buy":
+            self.px[code] = self.open_px
+        return await super().place(side, code, qty, price)
+
+    async def holdings(self):
+        h = await super().holdings()
+        for x in h or []:
+            if x["symbol"] == X.LONG:
+                x["avg"] = self.open_px
+        return h
+
+
+def test_lines_are_from_the_open_fill_not_the_previous_close(p):
+    """기준 = 오늘 시가 체결가. 전일 종가(장 전 현재가)로 선을 그으면 갭 상승 날 바로 '목표'로 판다(12-14 같은 날)."""
+    _seed(p, capital=AMOUNT, cash=CASH)
+    op = round(ENTRY * 1.017)
+    closes = {k: round(op * 1.004) for k in range(70)}                       # 시가 대비 +0.4% — 목표 아님(전일 대비 +2.1%)
+    b = _Gap(op, closes, {K.CASH: 30}, cash=CASH + 45_577)
+    r, clk, notes = _morning(p, b)
+    assert [x[1] for x in b.placed] == ["085500", "100000"]
+    h = _hist(p)[-1]
+    assert float(h["buy_price"]) == op and h["exit_why"] == "time"
+
+
+class _ExecFail(PathBroker):
+    async def executions(self, day):
+        if self.placed and self.tm < "091000":                               # 09:00:45 의 매수가 읽기만 실패(정산은 된다)
+            raise RuntimeError("체결내역 조회 실패")
+        return await super().executions(day)
+
+
+def test_entry_falls_back_to_holdings_avg(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[30] = round(ENTRY * 1.006)
+    b = _ExecFail(closes, {K.CASH: 30}, cash=CASH + 45_577)                   # 체결내역 실패 → 잔고 매입단가
+    r, clk, notes = _morning(p, b)
+    assert [x[1] for x in b.placed][1] == "093103" and _st(p)["last_morning"]["exit_why"] == "target"
+
+
+def test_no_entry_price_means_no_lines_and_a_critical(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: round(ENTRY * 1.01) for k in range(70)}
+    b = _ExecFail(closes, {K.CASH: 30}, cash=CASH + 45_577, avg=False)
+    r, clk, notes = _morning(p, b)
+    assert [x[1] for x in b.placed][1] == "100000"                           # 선 없이 10시
+    assert any("손절·목표 선 없이" in m for m in notes.crit())
+
+
+def test_line_sell_rejected_twice_falls_back_to_ten(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[20] = round(ENTRY * 1.006)
+    b = _hold(closes, reject={("sell", X.LONG)})
+    r, clk, notes = _morning(p, b)
+    sells = [x for x in _places(b) if x[1] == "sell"]
+    assert len(sells) == 4                                                    # 목표 매도 + 한 번 다시 · 10시 + 한 번 다시
+    crit = notes.crit()
+    assert any("목표 매도 거부" in m or "목표 매도" in m for m in crit) and any("10시에 다시 판다" in m for m in crit)
+    assert _st(p)["position"]["left_after_morning"] == DAY                    # 끝내 못 팔면 남은 보유(다음 날 08:50)
+
+
+def test_line_sell_unknown_is_never_resent(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[20] = round(ENTRY * 1.006)
+    b = _hold(closes, unknown={("sell", X.LONG)})
+    r, clk, notes = _morning(p, b)
+    assert len([x for x in _places(b) if x[1] == "sell"]) == 1
+    assert ("until", "10:00:00") not in clk.calls
+    assert _st(p)["last_morning"]["exit_why"] == "target"
+
+
+def test_uncancelled_buy_skips_lines_and_goes_to_ten(p):
+    """미체결 취소가 확인 안 된 날은 선을 보지 않는다 — 10시 길이 다시 취소하고 판다(늦은 체결까지)."""
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: round(ENTRY * 1.01) for k in range(70)}
+    b = _hold(closes, cancel_fails=True)
+    b.no_fill = set()
+    b.oso.append({"ord_no": "9999999", "code": X.LONG, "qty": 1})            # 남은 미체결 한 건(취소 거부)
+    r, clk, notes = _morning(p, b)
+    assert not [t for t, _ in b.reads if t >= "090000"]                       # 선 확인 없음(08:55 장 전 기준가만)
+    assert [x[1] for x in b.placed][-1] == "100000"

@@ -51,6 +51,7 @@ class Broker:
     (12-08 까지는 여기서 판 돈까지 든 현금을 그대로 돌려줘 '살 수량 0' 결함을 못 잡았다.)"""
 
     REJECT_MSG = "[2000](800033:테스트 거부 사유)"
+    AUCTION = False      # True = 지정가 매수가 min(지정가, 현재가)에 체결(시가 동시호가는 시가 한 값 — 아침 매매 시험, 12-14)
 
     def __init__(self, hold, cash=45_577.0, px=None, reject=(), unknown=(), no_fill=(), mid_none=False, reject_once=()):
         self.q = dict(hold)
@@ -92,7 +93,7 @@ class Broker:
             self.reject_once.discard((side, code))
             return {"success": True, "data": {"return_code": 20, "return_msg": self.REJECT_MSG}}   # 키움 업무 거부 모양
         if (side, code) not in self.no_fill:
-            fp = (price - 5) if price else self.px[code]
+            fp = (min(price, self.px[code]) if self.AUCTION else price - 5) if price else self.px[code]
             amt = qty * fp
             self.q[code] = self.q.get(code, 0) + (qty if side == "buy" else -qty)
             self.cash += (-amt - F.fee_won(amt)) if side == "buy" else (amt - F.fee_won(amt))

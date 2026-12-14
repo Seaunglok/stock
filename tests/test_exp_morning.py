@@ -30,7 +30,10 @@ SIGNUP = "[2000](509247:파생상품 ETF 거래신청 등록 후 주문이 가�
 
 
 class MBroker(Broker):
-    """미체결(지정가 위로 열려 안 산 주문)을 들고 있다가 취소를 받는 계좌 — ka10075 미체결 · MCP 취소의 자리."""
+    """미체결(지정가 위로 열려 안 산 주문)을 들고 있다가 취소를 받는 계좌 — ka10075 미체결 · MCP 취소의 자리.
+    시가 동시호가 매수는 시가(= 현재가)에 체결된다(12-14 실측: 지정가 82,530 · 체결 79,950) — 손절·목표 선의 기준이 된다."""
+
+    AUCTION = True
 
     def __init__(self, *a, cancel_fails=False, oso_broken=False, **kw):
         super().__init__(*a, **kw)
@@ -121,16 +124,18 @@ def test_full_morning_cycle_buys_at_open_sells_at_ten_and_books_the_hour(p):
     q = X.IL.affordable(CASH, lim)
     assert _places(b) == [("place", "buy", X.LONG, q, lim), ("place", "sell", X.LONG, q, None)]
     assert [x[1] for x in b.placed] == ["085500", "100000"]                    # 매수는 동시호가 안, 매도는 10시
+    watch = [("until", f"09:{m:02d}:03") for m in range(6, 60)]                # 손절·목표 선 — 매 분(값이 그대로라 안 닿음)
     assert clk.calls == [("until", "08:40:00"), ("until", "08:55:00"), ("until", "09:00:30"), ("pause", X.SETTLE_PAD_S),
-                         ("until", "10:00:00"), ("until", "10:01:00"), ("pause", X.SETTLE_PAD_S)]
+                         *watch, ("until", "10:00:00"), ("until", "10:01:00"), ("pause", X.SETTLE_PAD_S)]
     assert len(ask.calls) == 1
     st = _st(p)
-    buy, sell = q * (lim - 5), q * PX[X.LONG]
+    buy, sell = q * PX[X.LONG], q * PX[X.LONG]                                  # 시가 동시호가 = 시가(현재가)에 산다
     assert st["cash"] == pytest.approx(CASH - buy - F.fee_won(buy) + sell - F.fee_won(sell))
     assert "unsettled" not in st and "position" not in st and st["last_morning"]["date"] == DAY
     h = _hist(p)[-1]
     assert (h["date"], h["n4"], h["side"], h["buy_qty"], h["rule"]) == (DAY, "1", "1", str(q), X.RULE)
-    assert float(h["buy_price"]) == lim - 5 and float(h["sell_price"]) == PX[X.LONG]
+    assert float(h["buy_price"]) == PX[X.LONG] and float(h["sell_price"]) == PX[X.LONG]
+    assert (h["exit_why"], h["exit_at"]) == ("time", "100000")
     assert int(h["day_pnl"]) == round(sell - F.fee_won(sell) - buy - F.fee_won(buy))
     assert not notes.crit() and "시가" in notes.msgs[-1][1] and "10시" in notes.msgs[-1][1]
     fills = [json.loads(x) for x in p.fills.read_text(encoding="utf-8").splitlines()]

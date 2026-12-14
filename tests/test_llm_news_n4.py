@@ -172,4 +172,5 @@ def test_report_before_judge_day_shows_counts_only(tmp_path):
 def test_declared_constants_and_trial_ledger():
     assert N4.P_MAX == pytest.approx(0.05 / 8) and N4.JUDGE_DAYS == 120 and N4.START == "2026-12-14"
     assert N4.DECLARED_ON == "2026-12-11" and (N4.BAR_IN, N4.BAR_OUT, N4.ETF) == ("0900", "1000", "069500")
-    assert T.total_through("scripts/llm_news_n4.py") == T.total() == T.total_through("scripts/llm_news_n3.py") + 1
+    assert T.total_through("scripts/llm_news_n4.py") == T.total_through("scripts/llm_news_n3.py") + 1
+    assert T.total_through("scripts/lab_morning_exit.py") == T.total_through("scripts/llm_news_n4.py") + 6   # 12-14 출구 6개가 뒤에

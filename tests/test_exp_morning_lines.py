@@ -58,18 +58,31 @@ def _hold(closes, **kw):
 
 # ─── 실전 == 검증 ─────────────────────────────────────────────────────────────
 def test_lines_are_the_measured_ones():
-    assert (X.EXIT_STOP, X.EXIT_TARGET, X.EXIT_CHECK_FROM) == (MX.STOPS["S20"], MX.TARGETS["P05"], MX.CHECK_FROM) == \
-        (0.02, 0.005, 5)
+    assert (X.EXIT_TARGET, X.EXIT_CHECK_FROM) == (MX.TARGETS["P05"], MX.CHECK_FROM) == (0.005, 5)
+    assert X.EXIT_STOP == X.OPERATOR_STOP == 0.05                             # 손절 높이는 운용자(12-14 "5프로") — 측정 S20 보다 넓다
+    assert X.EXIT_STOP >= max(MX.STOPS.values())                              # 측정이 허용한 쪽(넓을수록 평균을 덜 깎는다)으로만
     assert MS.MORNING_SELL_FROM_OPEN.total_seconds() // 60 == MX.DEADLINE == 60
+
+
+@pytest.mark.parametrize("px,why", [(ENTRY * (1 - 0.05), "stop"), (ENTRY * (1 + 0.005), "target"),
+                                    (ENTRY * (1 - 0.05) + 1, None), (ENTRY * (1 + 0.005) - 1, None)])
+def test_line_edges_match_the_lab(px, why):
+    """선에 정확히 닿은 값은 판다(≤ · ≥) — 검증 `exit_lines` 와 같은 경계."""
+    assert X.exit_line_hit(ENTRY, px) == why
+    bars = {k: {"o": ENTRY, "h": ENTRY, "l": ENTRY, "c": ENTRY} for k in range(70)}
+    bars[10] = {"o": ENTRY, "h": ENTRY, "l": ENTRY, "c": px}
+    lab = MX.exit_lines(bars, X.EXIT_STOP, X.EXIT_TARGET)
+    assert (lab[2] if lab[2] != "time" else None) == why
 
 
 @pytest.mark.parametrize("seed", range(40))
 def test_live_watch_sells_on_the_same_minute_and_reason_as_the_lab(seed, monkeypatch):
     """무작위 1분 경로 40개 — 실전 감시(09:06:03~09:59:03 현재가)가 검증 `exit_lines`(봉 종가 → 다음 봉 시가)와 같은 분·같은 이유."""
     rnd = random.Random(seed)
+    drift = -0.0015 if seed >= 30 else 0.0                                    # 30~39: 밀리는 날 — −5% 손절이 걸리는 경로
     closes, c = {}, ENTRY
     for k in range(70):
-        c = round(c * (1 + rnd.gauss(0, 0.0012)), 0)
+        c = round(c * (1 + rnd.gauss(drift, 0.0012)), 0)
         closes[k] = c
     bars, prev = {}, ENTRY
     for k in range(70):
@@ -111,8 +124,8 @@ def test_target_sells_when_it_is_reached_and_skips_ten(p):
 def test_stop_sells_at_minus_two_percent(p):
     _seed(p, capital=AMOUNT, cash=CASH)
     closes = {k: ENTRY for k in range(70)}
-    closes.update({k: round(ENTRY * 0.985) for k in range(30, 40)})
-    closes[40] = round(ENTRY * 0.979)                                         # −2.1% → 09:41:03
+    closes.update({k: round(ENTRY * 0.979) for k in range(30, 40)})           # −2.1% — 측정의 S20 이면 팔았을 값, 지금은 들고 있다
+    closes[40] = round(ENTRY * 0.949)                                         # −5.1% → 09:41:03
     b = _hold(closes)
     r, clk, notes = _morning(p, b)
     assert [x[1] for x in b.placed] == ["085500", "094103"]

@@ -978,6 +978,14 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
     XL.save(st, path)                                   # 주문 전에 적는다 — 주문 뒤 죽어도 '정산 전'이 남는다
     await _send_buy(u, st, path, broker, notify, pause, tcode, cash, what="시가 매수", limit_of=auction_limit)
     b = u["buy"]
+    if b["status"] == "ok":
+        # 12-16 운용자 "텔레그램에는 뭐 산다고 알림없이, 9시에 인버스를 샀네" — 실전은 10:01 정산 한 통뿐이었다(모의만 미리 알렸다).
+        # 거부·불명은 `_send_buy` 가 critical 로 알린다.
+        await notify(f"[실험 {tag}] {today} Claude N4 {side:+d}({conf}% · {str(ans.get('reason', ''))[:80]}) → "
+                     f"시가 동시호가 {NAMES[tcode]} {b['qty']}주 지정가 {b['limit']:,}원 주문 받음"
+                     + (" (첫 주문 거부 뒤 다시)" if b.get("first") else "")
+                     + f" → {ses.settle_at:%H:%M} 체결 확인 · 손절 −{EXIT_STOP:.1%}·목표 +{EXIT_TARGET:.1%} 아니면 "
+                       f"{ses.morning_sell_at:%H:%M} 매도")
     on_line = False                                     # 손절·목표 선에서 팔았다(10:00 매도 안 함)
     if b["status"] != "rejected":
         # 시가 체결 뒤(09:00:45) — 산 수량 · 지정가 위로 열려 안 산 주문은 취소(장중에 늦게 체결되지 않게)
@@ -1004,6 +1012,9 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
                                  f"{ses.morning_sell_at:%H:%M} 에 판다 — HTS 확인", critical=True)
                 elif c["ok"]:
                     u["entry_src"] = src
+                    await notify(f"[실험 {tag}] {today} {NAMES[tcode]} {u['bought']}주 체결 @{entry:,.0f} → 손절 "
+                                 f"{entry * (1 - EXIT_STOP):,.0f}원·목표 {entry * (1 + EXIT_TARGET):,.0f}원 매 분 확인, 아니면 "
+                                 f"{ses.morning_sell_at:%H:%M} 매도")
                     hit = await _watch_lines(u, st, path, broker, ses, tcode, entry, now.date(), sleep_until, clock)
                     if hit:
                         on_line = await _sell_on_line(u, st, path, broker, notify, pause, hit, today)

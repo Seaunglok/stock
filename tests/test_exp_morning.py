@@ -138,6 +138,10 @@ def test_full_morning_cycle_buys_at_open_sells_at_ten_and_books_the_hour(p):
     assert (h["exit_why"], h["exit_at"]) == ("time", "100000")
     assert int(h["day_pnl"]) == round(sell - F.fee_won(sell) - buy - F.fee_won(buy))
     assert not notes.crit() and "시가" in notes.msgs[-1][1] and "10시" in notes.msgs[-1][1]
+    sent = [m for c, m in notes.msgs if not c]          # 12-16 운용자 — 주문(08:55)·체결(09:00) 때도 알린다(전엔 10:01 한 통)
+    assert len(sent) == 3
+    assert "주문 받음" in sent[0] and f"{q}주" in sent[0] and f"지정가 {lim:,}원" in sent[0] and "N4 +1(58%" in sent[0]
+    assert f"{q}주 체결 @{PX[X.LONG]:,.0f}" in sent[1] and "손절" in sent[1] and "목표" in sent[1] and "10:00 매도" in sent[1]
     fills = [json.loads(x) for x in p.fills.read_text(encoding="utf-8").splitlines()]
     assert [(f["side"], f["code"], f["fill_qty"]) for f in fills] == [("buy", X.LONG, q), ("sell", X.LONG, q)]
     r2, _, _ = _morning(p, b, DAY + "T08:45:00")                                # 다시 돌려도 두 번 사지 않는다
@@ -176,6 +180,7 @@ def test_inverse_without_signup_is_not_retried_and_says_so(p):
     assert st["cash"] == CASH and "unsettled" not in st and "position" not in st
     assert any("거래신청" in m and "509247" in m for m in notes.crit())
     assert "509247" in r["note"]
+    assert not any("주문 받음" in m for _, m in notes.msgs)                     # 거부를 '받음'으로 알리지 않는다
 
 
 def test_close_buy_without_signup_is_not_retried_either(p):
@@ -198,6 +203,8 @@ def test_not_filled_at_open_is_cancelled_and_nothing_is_sold(p):
     st = _st(p)
     assert st["cash"] == CASH and "unsettled" not in st and "position" not in st
     assert r["buy_qty"] == 0 and "체결 없음" in r["note"] and not notes.crit()
+    sent = [m for _, m in notes.msgs]
+    assert "주문 받음" in sent[0] and not any("체결 @" in m for m in sent)        # 안 산 날은 체결 알림 없음 — 정산 한 통이 끝
 
 
 def test_cancel_not_confirmed_goes_on_to_ten_and_is_critical(p):

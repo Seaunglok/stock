@@ -61,8 +61,8 @@ def _hold(closes, **kw):
 # ─── 실전 == 검증 ─────────────────────────────────────────────────────────────
 def test_lines_are_the_measured_ones():
     assert X.EXIT_CHECK_FROM == MX.CHECK_FROM == 5
-    assert (X.EXIT_STOP, X.EXIT_TARGET) == (X.OPERATOR_STOP, X.OPERATOR_TARGET) == (0.025, 0.015)  # 운용자(12-14 "2.5프로 · 1.5프로")
-    assert X.EXIT_TARGET == MX.TARGETS["P15"]                                  # 목표는 측정 후보 그대로(세 조건 통과)
+    assert (X.EXIT_STOP, X.EXIT_TARGET) == (X.OPERATOR_STOP, X.OPERATOR_TARGET) == (0.025, 0.005)  # 운용자(12-14 "2.5프로" · 12-16 "0.5프로")
+    assert X.EXIT_TARGET == MX.TARGETS["P05"]                                  # 목표 = 측정이 고른 값(세 조건 통과 · 가장 큼)
     assert X.EXIT_STOP >= max(MX.STOPS.values())                              # 측정이 허용한 쪽(넓을수록 평균을 덜 깎는다)으로만
     assert MS.MORNING_SELL_FROM_OPEN.total_seconds() // 60 == MX.DEADLINE == 60
 

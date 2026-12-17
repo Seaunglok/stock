@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import statistics
 import sys
 from datetime import datetime, time as dtime
 from pathlib import Path
@@ -195,6 +196,25 @@ def with_stat(rec: dict, curve: list[tuple[str, float]], cash: dict[str, dict], 
     return rec
 
 
+def vs_summary(rows: list[dict], what: str) -> dict:
+    """같은 날 비교 요약(**보고만** — 12-17 운용자 "두군데 모두 넣어줘", 유튜브 판정 `lab_triple_ma` 의 E2 셈. 판정과 무관).
+    rows = [{'pick': 고른 것 수익, 'twin': 같은 날 다른 것 평균, …}] — 둘 다 있는 날만 센다. t = 차이 평균 ÷ (표준편차 ÷ √n)."""
+    xs = [(r["pick"], r["twin"]) for r in rows if r.get("pick") is not None and r.get("twin") is not None]
+    out = {"what": what, "n": len(xs), "pick": None, "twin": None, "diff": None, "t": None,
+           "no_close": sum(1 for r in rows if r.get("no_close"))}
+    if not xs:
+        return out
+    d = [a - b for a, b in xs]
+    out.update(pick=statistics.fmean(a for a, _ in xs), twin=statistics.fmean(b for _, b in xs), diff=statistics.fmean(d))
+    if len(d) >= 2 and statistics.stdev(d) > 0:
+        out["t"] = out["diff"] / (statistics.stdev(d) / len(d) ** 0.5)
+    return out
+
+
+VS_WHAT_SCAN = "같은 날 오른 범위·거래대금 기준 통과한 다른 ETF 에 같은 진입·손절·청산·크기(상대 거래량 무관) — 고른 날마다"
+VS_WHAT_THEME = "10시 가격 → 그날 종가(1배·손절 없이·비용 뺌): 고른 대장 vs 같은 날 다른 강한 종목(+4% 이상·상한가 근처 뺌) 평균"
+
+
 def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) -> dict:
     dates = L.calendar(px[F.BASE], F.ANCHOR, upto)
     cash = px.get(F.CASH, {})
@@ -274,7 +294,8 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
                          if "entry" in x else x.get("why", "쉼"))
             out[name] = with_stat({**_record(r["curve"], equity), "days": r["days"], "trades": len(r["trades"]),
                                    "missing": r["missing"], "warm": len(r["warm"]), "today": today,
-                                   "verdict": SC.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
+                                   "verdict": SC.verdict(r["curve"], r["trades"]),
+                                   "vs_random": vs_summary(r["vs"], VS_WHAT_SCAN)}, r["curve"], cash, upto)
         except Exception as e:      # noqa: BLE001
             out[name] = {"error": f"{type(e).__name__}: {e}"}
     for name, with_flow in TH.VARIANTS:  # S = 9시 50분 기관·프로그램 수급 확인(영상 그대로) · N = 수급 안 봄(대조)
@@ -287,7 +308,8 @@ def run_members(px: dict, upto: str, equity: float = EQUITY, replay=B.replay) ->
                          f"{x['how']} {x['ret'] * 100:+.2f}%" if "entry" in x else x.get("why", "쉼"))
             out[name] = with_stat({**_record(r["curve"], equity), "days": r["days"], "trades": len(r["trades"]),
                                    "missing": r["missing"], "today": today,
-                                   "verdict": TH.verdict(r["curve"], r["trades"])}, r["curve"], cash, upto)
+                                   "verdict": TH.verdict(r["curve"], r["trades"]),
+                                   "vs_random": vs_summary(r["vs"], VS_WHAT_THEME)}, r["curve"], cash, upto)
         except Exception as e:      # noqa: BLE001
             out[name] = {"error": f"{type(e).__name__}: {e}"}
     return out

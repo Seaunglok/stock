@@ -172,6 +172,72 @@ def test_run_through_collector_files_waits_for_all_fourteen(tmp_path):
     assert len(s1["trades"]) == 1 and abs(s1["last"][1]["stop"] - 100.9) < 1e-9 and s1["last"][1]["exit"] == 100.0
 
 
+# ── 같은 날 비교(보고만, 12-17 — 유튜브 판정 lab_triple_ma 의 E2 셈) ─────────────────────────────
+def test_twin_is_the_same_rule_on_other_up_etfs_regardless_of_volume():
+    u = W.UNIVERSE
+    brk = _session(extra=[_bar("0930", 101.0, 101.5, 101.0, 101.4)])                 # 돌파 → 12:00 손절
+    flat = [_bar("0900", 100, 101.2, 99.5, 100), _bar("0904", 100, 101, 99.5, 101), _bar("1530", 100, 100, 100, 100)]
+    feats = {u[0]: _feat(3.0, "down"), u[1]: _feat(4.0), u[2]: _feat(0.4), u[3]: _feat(1.2),
+             u[4]: _feat(2.0, value=5e9), u[5]: _feat(2.0), u[6]: _feat(None, value=None)}
+    bars = {u[1]: brk, u[2]: brk, u[3]: flat, u[4]: brk}                              # u[5] 분봉 없음 → 뺀다
+    tw = W.twin(feats, u[1], bars.get, "range", O, C)
+    want = [W.trade(brk, feats[u[2]], "range", O, C)["ret"], 0.0]                    # 상대 거래량 0.4 도 넣는다 · 안 닿음 = 0
+    assert tw["n"] == 2 and tw["mean"] == pytest.approx(sum(want) / 2)               # 내린 범위·거래대금 미달·모름·고른 것 뺌
+    assert W.twin(feats, u[1], lambda c: None, "range", O, C) == {"n": 0, "mean": None}
+
+
+def test_run_records_same_day_comparison_through_collector_files(tmp_path):
+    """수집기 분봉 → run → 리그 요약(A.vs_summary). 고른 날마다 한 행 — 고른 것 · 같은 날 다른 오른 범위 ETF."""
+    md, cal = tmp_path / "minute", tmp_path / "cal.json"
+    cal.write_text(json.dumps([]), encoding="utf-8")
+    days = _wdays("2026-11-30", 18)
+    hot, cold = W.UNIVERSE[3], W.UNIVERSE[7]
+    cold_day = [_bar("0900", 100, 101.2, 99.5, 100, 1e8), _bar("0904", 100, 101, 99.5, 101, 0.0),   # 0.5배 · 오른 범위
+                _bar("0930", 101.0, 101.5, 101.0, 101.4), _bar("1530", 103, 103, 103, 103, 1e6)]   # 돌파 → 손절 없이 103
+    for d in days:
+        last = d == days[-1]
+        for c in W.UNIVERSE:
+            if last and c == cold:
+                CM.merge_save(c, d, cold_day, md)
+                continue
+            up = last and c == hot                                                   # 마지막 날 hot(4배) 돌파 → 12:00 손절
+            CM.merge_save(c, d, _session(or_v=8e8 if up else 2e8, up=up,
+                                         extra=[_bar("0930", 101.0, 101.5, 101.0, 101.4)] if up else ()), md)
+    px = {W.BASE: {d: {"open": 1.0, "close": 1.0} for d in days}}
+    r = W.run(px, days[-1], "range", minute_dir=md, calendar=cal)
+    assert len(r["trades"]) == 1 and r["trades"][0]["code"] == hot and r["trades"][0]["how"] == "손절 1200"
+    size = min(1.0, 0.01 / ((101.2 - 99.5) / 101.2))
+    want = size * (103 / 101.2 - 1) - size * 2 * W.CT.other_rate(days[-1])        # cold — 같은 규칙, 마감 동시호가
+    assert r["vs"] == [{"date": days[-1], "code": hot, "pick": r["trades"][0]["ret"], "twin": pytest.approx(want), "n": 1}]
+    s = A.vs_summary(r["vs"], A.VS_WHAT_SCAN)
+    assert (s["n"], s["t"], s["no_close"]) == (1, None, 0) and s["diff"] == pytest.approx(r["trades"][0]["ret"] - want)
+
+
+def test_league_record_carries_the_same_day_comparison(monkeypatch):
+    """리그 기록(shadow.json 의 멤버 행)에 vs_random — SCAN 두 변형 · THEME 두 변형 모두."""
+    base = {"curve": [(W.ANCHOR, W.EQUITY)], "trades": [], "missing": [], "warm": [], "last": None, "days": 0}
+    monkeypatch.setattr(A.SC, "run", lambda *a, **k: {**base, "vs": [{"pick": 0.01, "twin": 0.0, "n": 3}]})
+    monkeypatch.setattr(A.TH, "run", lambda *a, **k: {**base, "vs": [{"pick": None, "twin": None, "n": 0, "no_close": True}]})
+    days = _wdays("2026-12-01", 3)
+    out = A.run_members({W.BASE: {d: {"open": 1.0, "close": 1.0} for d in days}}, days[-1], replay=lambda *a: [])
+    for n, _ in W.VARIANTS:
+        assert out[n]["vs_random"]["n"] == 1 and out[n]["vs_random"]["what"] == A.VS_WHAT_SCAN
+    for n, _ in A.TH.VARIANTS:
+        assert out[n]["vs_random"]["no_close"] == 1 and out[n]["vs_random"]["what"] == A.VS_WHAT_THEME
+
+
+def test_vs_summary_skips_unknown_and_counts_missing_closes():
+    rows = [{"pick": 0.02, "twin": 0.01}, {"pick": 0.03, "twin": 0.01}, {"pick": 0.01, "twin": 0.0},
+            {"pick": None, "twin": None, "no_close": True}, {"pick": 0.05, "twin": None}]
+    s = A.vs_summary(rows, "x")
+    d = [0.01, 0.02, 0.01]
+    import statistics as st
+    assert (s["n"], s["no_close"], s["what"]) == (3, 1, "x")
+    assert s["pick"] == pytest.approx(0.02) and s["twin"] == pytest.approx(0.02 / 3)
+    assert s["diff"] == pytest.approx(st.fmean(d)) and s["t"] == pytest.approx(st.fmean(d) / (st.stdev(d) / 3 ** 0.5))
+    assert A.vs_summary([], "x") == {"what": "x", "n": 0, "pick": None, "twin": None, "diff": None, "t": None, "no_close": 0}
+
+
 def test_verdict_after_enough_days_and_trades():
     curve = [("a", 100.0)] + [(f"d{k}", 100.0 + k) for k in range(60)]
     assert W.verdict(curve, [{"ret": 0.001}] * 20)["pass"]

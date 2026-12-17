@@ -67,6 +67,10 @@
          대장·대형주 분봉이 없는 날은 '모름'(missing)** — 쉼(0)과 다르다. THEME-S 는 기관·프로그램 조회가 실패한 날도 '모름'.
   판정   기록 ≥ JUDGE_DAYS(60) · 완료 거래 ≥ JUDGE_MIN_TRADES(20) 뒤에만: 누적 > 0 · MDD ≤ 30% · 거래당 평균(비용 뺌) > 0
          (CLOSE·SCAN 과 같다). 실계좌 재검토 자격은 ㉔ S2(`aggr_shadow.with_stat`).
+  보고만(12-17 더함 — 판정 계산 전) **같은 날 비교** `vs_strong`: 매매한 날마다 10시 가격 → 그날 종가(1배 · 손절 없이 · 왕복 비용 +
+         거래세)로 고른 대장 vs 같은 날 다른 강한 종목(보통주 · +4% 이상 · 상한가 근처 뺌) 평균. 다른 종목은 분봉이 없어 손절 없이
+         맞춘다(대장도 같은 셈으로). 종가는 거래소 날짜별 전 종목 시세(`krx_daily` → `docs_cache/lab/krx_daily/`) — 그날 파일이
+         없으면 '종가 없음'으로 세고 판정 전에 `krx_daily` 를 이어 받으면 채워진다. 판정 조건은 그대로 — 리그 기록 `vs_random` 에 숫자만.
   알고 넣는 치우침  ① 상관 묶음은 '테마'의 대용 — 시장 전체가 오른 날은 대형주끼리 묶이기 쉽다(② 의 '다 같이 오른 날'을 일부만
          거른다). ② 거래대금 상위 100 밖의 테마 종목은 못 본다. ③ 분봉은 수정주가가 아니다(같은 날 안에선 무관). ④ 우리 매매는
          한 번에 사고 한 번에 판다 — 영상의 '분할로 모아 가며'는 옮기지 않았다.
@@ -74,6 +78,7 @@
 """
 from __future__ import annotations
 
+import csv
 import json
 import math
 import statistics
@@ -121,6 +126,7 @@ MAX_MDD_PCT = F.F_MAX_MDD_PCT
 EQUITY = F.F_EQUITY
 BASE = F.BASE                       # 거래일 달력 = KODEX200
 THEME_DIR = _ROOT / "data" / "theme"
+KRX_DIR = _ROOT / "docs_cache" / "lab" / "krx_daily"   # 보고만(12-17) — 같은 날 비교의 종가(`krx_daily`, 연구 캐시)
 COMMON_KINDS = ("거래소", "코스닥")   # ka10099 marketName — ETF·ETN·리츠·뮤추얼펀드·인프라투자금융은 뺀다
 
 
@@ -355,6 +361,33 @@ def decide(snap: dict | None, load_bars, with_flow: bool, open_t, close_t, cost:
     return {"known": True, **info, "flow": flow, **x}
 
 
+def krx_closes(day: str, krx_dir: Path | None = None) -> dict[str, float] | None:
+    """거래소 날짜별 전 종목 시세(`krx_daily`)의 그날 종가 {코드: 종가}. 파일이 없으면 None('종가 없음' — 0 으로 믿지 않는다)."""
+    p = (krx_dir or KRX_DIR) / day[:4] / f"{day}.csv"
+    if not p.exists():
+        return None
+    with p.open(encoding="utf-8", newline="") as f:
+        return {r["code"]: float(r["close"]) for r in csv.DictReader(f) if r.get("code") and r.get("close")}
+
+
+def vs_strong(snap: dict, leader: str, closes: dict[str, float], cost: float) -> dict:
+    """같은 날 비교(**보고만**, 12-17) — 10시 가격(스냅샷 price) → 그날 종가, 1배·손절 없이, 왕복 비용 + 거래세를 뺀 수익.
+    {'pick': 고른 대장, 'twin': 같은 날 다른 강한 종목(보통주 · +MIN_CHG% 이상 · LIMIT_CHG 미만 — 살 수 있던 것) 평균, 'n'}.
+    종가가 없는 종목은 뺀다(대장 종가가 없으면 pick None)."""
+    kinds = snap.get("kind", {})
+    row = {x["code"]: x for x in snap.get("top", [])}
+
+    def r(code: str) -> float | None:
+        c, x = closes.get(code), row.get(code)
+        if not c or not x or x["price"] <= 0:
+            return None
+        return c / x["price"] - 1 - (2 * cost + SELL_TAX)
+    others = [x["code"] for x in snap.get("top", []) if x["code"] != leader
+              and is_common(x["code"], x["name"], kinds.get(x["code"])) and MIN_CHG <= x["chg"] < LIMIT_CHG]
+    rs = [v for v in map(r, others) if v is not None]
+    return {"pick": r(leader), "twin": statistics.fmean(rs) if rs else None, "n": len(rs)}
+
+
 def load_snapshot(day: str, theme_dir: Path | None = None) -> dict | None:
     p = (theme_dir or THEME_DIR) / f"{day}.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
@@ -366,19 +399,20 @@ def _load_bars(minute_dir: Path, code: str, day: str) -> list[dict] | None:
 
 
 def run(px: dict, upto: str, with_flow: bool, equity: float = EQUITY, theme_dir: Path | None = None,
-        minute_dir: Path = B.MINUTE_DIR, calendar: Path = MS.CALENDAR_FILE) -> dict:
-    """ANCHOR 부터 upto 까지 그림자 기록. 모르는 날은 missing(곡선에 안 넣는다 — 0 과 다르다)."""
+        minute_dir: Path = B.MINUTE_DIR, calendar: Path = MS.CALENDAR_FILE, krx_dir: Path | None = None) -> dict:
+    """ANCHOR 부터 upto 까지 그림자 기록. 모르는 날은 missing(곡선에 안 넣는다 — 0 과 다르다).
+    vs = 매매한 날마다 같은 날 비교(보고만 — `vs_strong`, 거래소 종가 파일이 없으면 no_close)."""
     dates = L.calendar(px.get(BASE, {}), ANCHOR, upto)
-    empty = {"curve": [], "trades": [], "missing": [], "last": None, "days": 0}
+    empty = {"curve": [], "trades": [], "missing": [], "last": None, "days": 0, "vs": []}
     if not dates or dates[0] != ANCHOR:
         return empty
-    nav, curve, done, missing, last = equity, [(ANCHOR, equity)], [], [], None
+    nav, curve, done, missing, last, vs = equity, [(ANCHOR, equity)], [], [], None, []
     for d in dates[1:]:
         if d < START:
             continue
         s = MS.session_for(d, calendar)
-        x = decide(load_snapshot(d, theme_dir), lambda code, d=d: _load_bars(minute_dir, code, d), with_flow,
-                   s.open, s.close, CT.other_rate(d))
+        snap = load_snapshot(d, theme_dir)
+        x = decide(snap, lambda code, d=d: _load_bars(minute_dir, code, d), with_flow, s.open, s.close, CT.other_rate(d))
         last = (d, x)
         if not x["known"]:
             missing.append(d)
@@ -387,7 +421,11 @@ def run(px: dict, upto: str, with_flow: bool, equity: float = EQUITY, theme_dir:
         curve.append((d, nav))
         if "entry" in x:
             done.append({"date": d, "code": x["code"], "ret": x["ret"], "how": x["how"]})
-    return {"curve": curve, "trades": done, "missing": missing, "last": last, "days": len(curve) - 1}
+            closes = krx_closes(d, krx_dir)
+            vs.append({"date": d, "code": x["code"], "no_close": closes is None,
+                       **({"pick": None, "twin": None, "n": 0} if closes is None
+                          else vs_strong(snap, x["code"], closes, CT.other_rate(d)))})
+    return {"curve": curve, "trades": done, "missing": missing, "last": last, "days": len(curve) - 1, "vs": vs}
 
 
 def verdict(curve: list[tuple[str, float]], done: list[dict]) -> dict:

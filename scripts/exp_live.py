@@ -104,6 +104,13 @@ EXIT_CHECK_FROM = MX.CHECK_FROM   # 개장+5분 봉 종가부터 본다 — 첫 
 EXIT_POLL_LAG_S = 3               # 매 분 경계 3초 뒤 현재가 = 직전 봉 종가(검증의 '봉 종가로 보고 다음 봉 시가')
 EXIT_LATE_S = 30                  # 확인 시각보다 이만큼 넘게 늦게 깼으면 그 분은 건너뛴다(밀린 확인을 몰아서 하지 않는다)
 EXIT_TXT = {"stop": "손절", "target": "목표", "time": "10시"}
+# 손익비 감시(12-17 운용자 "두군데 모두 넣어줘" — 유튜브 「테스타의 이평선 3개」 판정 `lab_triple_ma` 의 셈을 아침 매매에, 보고만).
+# 목표 +0.5% · 손절 −2.5% 는 손익비 1:5 — 선에서 끝난 거래 중 목표가 손절 ÷ (손절 + 목표) = 83% 이상이어야 (비용·10시 매도 빼고)
+# 본전이다(3:1 이면 25% — 그 판정대는 승률 25.1% 로 정확히 본전이었다). 규칙은 바꾸지 않는다 — 10:01 정산 알림에 한 줄.
+# 높이가 바뀐 날(운용자)마다 한 줄 — 마지막 줄 = 지금 선(시험이 OPERATOR_STOP·OPERATOR_TARGET 과 맞춰 본다, 빠뜨리면 실패).
+LINE_HISTORY = (("2026-12-15", 0.025, 0.015),    # 12-14 낮 운용자 "손절라인은 2.5프로. 이득라인은 1.5프로"
+                ("2026-12-17", 0.025, 0.005))    # 12-16 운용자 "0.5프로로 하자"
+LINE_WARN_N = 10                  # 선에서 끝난 거래가 이만큼 쌓인 뒤 본전선 아래면 ⚠️ 를 붙인다(알림 글자만 — 매매는 그대로)
 NEED_SIGNUP = "509247"            # 키움「파생상품 ETF 거래신청 등록 후 주문이 가능합니다.」— 계좌 설정, 다시 내도 같다(12-11)
 JOURNAL_POLL_S = 15.0             # 아침 일지를 기다리는 간격
 JOURNAL_SLACK = timedelta(minutes=3)   # 아침 일지를 매수 시각 3분 전까지 기다린다
@@ -191,6 +198,47 @@ def settle_cash(cash: float, fills: list[dict], fund_amount: float = 0.0) -> flo
 
 def _side_txt(s: int | None) -> str:
     return "모름" if s is None else LABEL[s]
+
+
+def line_tally(rows: list[dict], lines: tuple[str, float, float] | None = None) -> dict:
+    """지금 선이 시작된 날(lines[0], 기본 LINE_HISTORY 마지막 줄)부터 아침 매매가 어디서 끝났나 — history.csv 행(rule == RULE)의
+    exit_why 를 센다. 본전선 = 손절 ÷ (손절 + 목표). share = 선(목표·손절)에서 끝난 것 중 목표 비율 — 10시 매도는 따로 센다."""
+    since, stop, target = lines or LINE_HISTORY[-1]
+    n = {"target": 0, "stop": 0, "time": 0}
+    pnl = 0
+    for r in rows:
+        if r.get("rule") != RULE or (r.get("date") or "") < since or r.get("exit_why") not in n:
+            continue
+        n[r["exit_why"]] += 1
+        try:
+            pnl += int(float(r.get("day_pnl") or 0))
+        except ValueError:
+            pass
+    hit = n["target"] + n["stop"]
+    return {"since": since, "stop_pct": stop, "target_pct": target, **n, "pnl": pnl,
+            "breakeven": stop / (stop + target), "share": n["target"] / hit if hit else None}
+
+
+def line_text(t: dict) -> str:
+    """정산 알림에 붙는 한 줄 — 예: '선 누적(12-17~ 손절 −2.5%·목표 +0.5%) 목표 3 · 손절 1 · 10시 2 · +1,234원 — 선에서
+    끝난 것 중 목표 75%(본전선 83% · 비용·10시 매도 빼고)'. 선에서 끝난 거래가 LINE_WARN_N 이상이고 본전선 아래면 ⚠️."""
+    head = (f"선 누적({t['since'][5:]}~ 손절 −{t['stop_pct'] * 100:g}%·목표 +{t['target_pct'] * 100:g}%) "
+            f"목표 {t['target']} · 손절 {t['stop']} · 10시 {t['time']} · {t['pnl']:+,}원")
+    be = t["breakeven"]
+    if t["share"] is None:
+        return f"{head} — 선 걸림 아직 없음(본전선 목표 {be:.0%})"
+    warn = "⚠️ " if t["target"] + t["stop"] >= LINE_WARN_N and t["share"] < be else ""
+    return f"{warn}{head} — 선에서 끝난 것 중 목표 {t['share']:.0%}(본전선 {be:.0%} · 비용·10시 매도 빼고)"
+
+
+def _line_note(hist: Path) -> str:
+    """history.csv → 손익비 한 줄. 읽기·셈이 실패해도 정산 알림은 나가야 한다 — 실패면 빈 글자 + 로그."""
+    try:
+        with hist.open(encoding="utf-8", newline="") as f:
+            return line_text(line_tally(list(csv.DictReader(f))))
+    except Exception as e:      # noqa: BLE001 — 보고 한 줄 때문에 정산 알림을 잃지 않는다
+        log.warning("[morning] 손익비 누적 못 셈 — %s: %s", type(e).__name__, e)
+        return ""
 
 
 def _append_hist(path: Path, row: dict) -> None:
@@ -1061,11 +1109,13 @@ async def phase_morning(market: IL.Market, broker: IL.Broker, notify: IL.Notifie
     row = await _record_day(st, path, hist, today, key="last_morning", **base, buy_qty=bought,
                             buy_price=r.get("buy_price") or "", sell_price=r.get("sell_price") or "",
                             day_pnl="" if pnl is None else pnl, note=note, exit_why=exit_why, exit_at=exit_at)
+    rr = _line_note(hist) if traded else ""          # 손익비 감시 한 줄(12-17, 보고만) — 방금 쓴 오늘 행까지 센다
     await notify(f"[실험 {tag}] {today} Claude N4 {side:+d}({conf}% · {str(ans.get('reason', ''))[:80]}) → "
                  + (f"시가 {NAMES[tcode]} {bought}주 @{r['buy_price']:,.0f} → {exit_txt} @{r['sell_price']:,.0f}" if traded
                     else f"매수 없음({note})" if not bought else f"{NAMES[tcode]} {bought}주 — {note}")
                  + (f" · {pnl:+,}원" if pnl is not None and bought else "")
-                 + f" · 몫 평가 {row['equity']:,}원" + (f"({row['ret_pct']:+.2f}%)" if row["ret_pct"] != "" else ""))
+                 + f" · 몫 평가 {row['equity']:,}원" + (f"({row['ret_pct']:+.2f}%)" if row["ret_pct"] != "" else "")
+                 + (f"\n{rr}" if rr else ""))
     log.info("[morning] %s", json.dumps({k: v for k, v in r.items() if k != "fills"}, ensure_ascii=False, default=str))
     return {**row, "settle": {k: v for k, v in r.items() if k != "fills"}}
 

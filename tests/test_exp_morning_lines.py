@@ -242,6 +242,86 @@ def test_line_sell_unknown_is_never_resent(p):
     assert _st(p)["last_morning"]["exit_why"] == "target"
 
 
+# ─── 손익비 감시(12-17, 보고만 — 유튜브 판정 `lab_triple_ma` 의 셈) ───────────────────────────────
+def test_line_history_last_row_is_the_live_lines():
+    """높이를 바꾸고 LINE_HISTORY 에 줄을 안 더하면 여기서 깨진다 — 감시가 옛 선으로 세지 않게."""
+    days = [d for d, _, _ in X.LINE_HISTORY]
+    assert days == sorted(days) and len(set(days)) == len(days) and days[0] >= X.MORNING_ON
+    assert X.LINE_HISTORY[-1][1:] == (X.OPERATOR_STOP, X.OPERATOR_TARGET)
+
+
+def _row(day, why, pnl, rule=X.RULE):
+    return {"date": day, "rule": rule, "exit_why": why, "day_pnl": pnl}
+
+
+def test_line_tally_reads_what_the_ledger_writes(tmp_path):
+    """실제 writer(_append_hist) → reader(_line_note) — 선이 시작된 날 전 · 옛 종가매매 행 · 거부(빈 exit_why) 는 세지 않는다."""
+    h = tmp_path / "history.csv"
+    for r in [_row("2026-12-11", "", "", rule=""),                       # 옛 종가매매
+              _row("2026-12-16", "time", -3617),                          # 지금 선 전(+1.5% 목표 때)
+              _row("2026-12-17", "target", 2945), _row("2026-12-18", "", 0),   # 거부 — 세지 않음
+              _row("2026-12-19", "target", 500, rule="다른 규칙"),        # 다른 규칙의 행 — 세지 않음
+              _row("2026-12-21", "stop", -9100), _row("2026-12-22", "time", 300),
+              _row("2026-12-23", "target", 1800)]:
+        X._append_hist(h, r)
+    import csv
+    with h.open(encoding="utf-8", newline="") as f:
+        t = X.line_tally(list(csv.DictReader(f)), ("2026-12-17", 0.025, 0.005))
+    assert (t["target"], t["stop"], t["time"], t["pnl"]) == (2, 1, 1, 2945 - 9100 + 300 + 1800)
+    assert t["breakeven"] == pytest.approx(0.025 / 0.030) and t["share"] == pytest.approx(2 / 3)
+    note = X._line_note(h)                                                # 기본 = LINE_HISTORY 마지막 줄
+    assert note.startswith("선 누적(12-17~ 손절 −2.5%·목표 +0.5%) 목표 2 · 손절 1 · 10시 1")
+    assert "목표 67%(본전선 83%" in note and "⚠️" not in note            # 선 걸림 3 < LINE_WARN_N — 표시 안 함
+
+
+@pytest.mark.parametrize("n_line,warn", [(X.LINE_WARN_N - 1, False), (X.LINE_WARN_N, True)])
+def test_warn_mark_only_after_enough_line_exits(n_line, warn):
+    rows = [_row(f"2027-01-{k + 1:02d}", "target" if k % 2 else "stop", 0) for k in range(n_line)]   # 목표 절반 < 83%
+    assert ("⚠️" in X.line_text(X.line_tally(rows, ("2027-01-01", 0.025, 0.005)))) is warn
+    rows = [_row(f"2027-01-{k + 1:02d}", "target", 0) for k in range(n_line)]                       # 전부 목표 — 본전선 위
+    assert "⚠️" not in X.line_text(X.line_tally(rows, ("2027-01-01", 0.025, 0.005)))
+
+
+def test_morning_message_carries_the_line_tally(p, monkeypatch):
+    """하루 흐름 — 10:01 정산 알림 끝에 오늘 행까지 센 한 줄."""
+    monkeypatch.setattr(X, "LINE_HISTORY", ((DAY, X.OPERATOR_STOP, X.OPERATOR_TARGET),))
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[21] = UP
+    r, clk, notes = _morning(p, _hold(closes))
+    last = notes.msgs[-1][1]
+    assert "목표 09:22" in last and f"\n선 누적({DAY[5:]}~ 손절 −2.5%·목표 +0.5%) 목표 1 · 손절 0 · 10시 0" in last
+    assert "목표 100%(본전선 83%" in last and not notes.crit()
+
+
+def test_line_tally_failure_never_blocks_the_settlement_message(p, monkeypatch):
+    def boom(*a, **k):
+        raise ValueError("깨진 장부")
+    monkeypatch.setattr(X, "line_tally", boom)
+    _seed(p, capital=AMOUNT, cash=CASH)
+    closes = {k: ENTRY for k in range(70)}
+    closes[21] = UP
+    r, clk, notes = _morning(p, _hold(closes))
+    last = notes.msgs[-1][1]
+    assert "목표 09:22" in last and "선 누적" not in last and "몫 평가" in last
+
+
+def test_no_trade_day_has_no_line_tally(p):
+    _seed(p, capital=AMOUNT, cash=CASH)
+    r, clk, notes = _morning(p, _hold({k: ENTRY for k in range(70)}), ask=asker(fail=True))   # N4 실패 → 매수 없음
+    assert notes.crit() and all("선 누적" not in m for _, m in notes.msgs)
+
+
+def test_unfilled_buy_day_reaches_the_final_message_without_the_tally(p):
+    """시가 체결 없음 — 정산 알림까지는 가지만 매매가 없었으니 한 줄을 붙이지 않는다."""
+    _seed(p, capital=AMOUNT, cash=CASH)
+    from test_exp_morning import MBroker as _MB
+    b = _MB({K.CASH: 30}, cash=CASH + 45_577, no_fill=[("buy", X.LONG)])
+    r, clk, notes = _morning(p, b)
+    last = notes.msgs[-1][1]
+    assert "Claude N4" in last and "매수 없음" in last and "선 누적" not in last
+
+
 def test_uncancelled_buy_skips_lines_and_goes_to_ten(p):
     """미체결 취소가 확인 안 된 날은 선을 보지 않는다 — 10시 길이 다시 취소하고 판다(늦은 체결까지)."""
     _seed(p, capital=AMOUNT, cash=CASH)

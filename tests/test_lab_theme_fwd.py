@@ -13,6 +13,8 @@ import sys
 from datetime import datetime, time
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[1]
 for _p in (str(_ROOT), str(_ROOT / "scripts")):
     if _p not in sys.path:
@@ -338,6 +340,52 @@ def test_missing_snapshot_file_is_alerted_by_league(tmp_path):
     models = {W.NAME_S: {"today": r["last"][1]["why"]}}
     assert "파일 없음" in A.theme_alert(models, DAY) and r["missing"] == [DAY]
     assert A.theme_alert({W.NAME_S: {"today": "쏠림 없음(…)"}}, DAY) is None and A.theme_alert({}, DAY) is None
+
+
+# ── 같은 날 비교(보고만, 12-17 — 유튜브 판정 lab_triple_ma 의 E2 셈) ─────────────────────────────
+def _krx(code, close, chg):
+    """거래소 [12001] 응답 한 행(krx_daily 수집기가 받는 모양)."""
+    return {"ISU_SRT_CD": code, "ISU_ABBRV": code, "MKT_NM": "KOSDAQ", "SECT_TP_NM": "", "TDD_CLSPRC": f"{close:,.0f}",
+            "FLUC_TP_CD": "1", "CMPPREVDD_PRC": f"{chg:,.0f}", "FLUC_RT": "1.00", "TDD_OPNPRC": f"{close:,.0f}",
+            "TDD_HGPRC": f"{close:,.0f}", "TDD_LWPRC": f"{close:,.0f}", "ACC_TRDVOL": "1,000", "ACC_TRDVAL": "1,000",
+            "MKTCAP": "1", "LIST_SHRS": "1"}
+
+
+def test_vs_strong_other_strong_stocks_without_stop():
+    snap, cost = _snap(), B.SIDE_COST
+    snap["top"].append(_row("300010", "상한가근처", 99, 29.6, 1_000))                # 보통주지만 살 수 없던 것 — 뺀다
+    snap["kind"]["300010"] = "코스닥"
+    closes = {"100010": 11_000.0, "100020": 10_600.0, "100030": 10_000.0, "300010": 99_999.0}   # 200010 종가 없음 — 뺀다
+    v = W.vs_strong(snap, "100010", closes, cost)
+    fee = 2 * cost + W.SELL_TAX
+    assert v["pick"] == pytest.approx(11_000 / 10_700 - 1 - fee)                     # 10시 가격 = base × (1 + 7%)
+    assert v["n"] == 2 and v["twin"] == pytest.approx(((10_600 / 10_600 - 1) + (10_000 / 10_500 - 1)) / 2 - fee)
+    assert W.vs_strong(snap, "100010", {}, cost) == {"pick": None, "twin": None, "n": 0}
+
+
+def test_run_same_day_comparison_reads_krx_daily_files(tmp_path):
+    """실제 경계: 스냅샷 수집기 · 분봉 수집기 · 거래소 수집기(krx_daily.backfill) 파일 → run → 리그 요약."""
+    import krx_daily as KD
+    theme, md, cal, krx = tmp_path / "theme", tmp_path / "minute", tmp_path / "cal.json", tmp_path / "krx"
+    cal.write_text("[]", encoding="utf-8")
+    _take(theme)
+    for code, bars in (("100010", LEADER + [_bar("1001", 10720, 10900, 10700, 10850),
+                                            _bar("1530", 11000, 11000, 11000, 11000)]), ("100040", PEER)):
+        CM.merge_save(code, DAY, bars, md)
+    px = {W.BASE: {d: {"open": 1.0, "close": 1.0} for d in ("2026-12-01", DAY)}}
+    none = W.run(px, DAY, True, theme_dir=theme, minute_dir=md, calendar=cal, krx_dir=krx)      # 거래소 파일 아직 없음
+    assert none["vs"] == [{"date": DAY, "code": "100010", "no_close": True, "pick": None, "twin": None, "n": 0}]
+    assert A.vs_summary(none["vs"], A.VS_WHAT_THEME)["no_close"] == 1
+    KD.backfill([DAY], lambda d: [_krx("100010", 11_000, 1_000), _krx("100020", 10_600, 600),
+                                  _krx("100030", 10_500, 500), _krx("200010", 10_000, -450)], root=krx, sleep=lambda s: None)
+    r = W.run(px, DAY, True, theme_dir=theme, minute_dir=md, calendar=cal, krx_dir=krx)
+    assert r["curve"] == none["curve"] and r["trades"] == none["trades"]                 # 기록은 비교와 무관
+    fee = 2 * W.CT.other_rate(DAY) + W.SELL_TAX
+    row = r["vs"][0]
+    assert row["no_close"] is False and row["n"] == 3 and row["pick"] == pytest.approx(11_000 / 10_700 - 1 - fee)
+    assert row["twin"] == pytest.approx((0 + 0 + (10_000 / 10_450 - 1)) / 3 - fee)
+    s = A.vs_summary(r["vs"], A.VS_WHAT_THEME)
+    assert s["n"] == 1 and s["diff"] == pytest.approx(row["pick"] - row["twin"]) and s["no_close"] == 0
 
 
 def test_verdict_after_enough_days_and_trades():

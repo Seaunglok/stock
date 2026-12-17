@@ -56,6 +56,9 @@
          아는 종목이 없는 날·KODEX200 분봉 파일이 없는 날은 '분봉 없음'(ORB 와 같다 — 조용히 빠지지 않게).
   판정   기록 ≥ JUDGE_DAYS(60) · 완료 거래 ≥ JUDGE_MIN_TRADES(20) 뒤에만: 누적 > 0 · MDD ≤ 30% · 거래당 평균(비용 뺌) > 0
          (CLOSE 와 같다). 실계좌 재검토 자격은 ㉔ S2(`aggr_shadow.with_stat`). 판정 무렵 2027-03~04.
+  보고만(12-17 더함 — 기록 시작 전후, 판정 계산 전) **같은 날 비교** `twin`: 고른 날마다 오른 범위·거래대금 기준을 통과한 다른
+         종목에 같은 진입·손절·청산·크기 → 평균. '상대 거래량 1위'가 보탬이 되는지(유튜브 판정 `lab_triple_ma` 에서 고르기 규칙이
+         같은 날 아무 종목과 같았던 것이 결정타). 판정 조건은 그대로 — 리그 기록 `vs_random` 에 숫자만.
   알고 넣는 치우침  분봉은 수정주가가 아니다 — 분배락일의 ATR·범위에 분배금이 섞인다(그대로 둔다). 대상 14 는 12-01 거르기 그대로 —
          상장·거래대금이 바뀌어도 이 멤버는 바꾸지 않는다(월간 갱신을 정하면 새 변형으로).
   장부   `lab_trials` +2(S1·S2 — 앞으로만도 센다).
@@ -229,6 +232,22 @@ def trade(bars: list[dict], feat: dict, mode: str, open_t, close_t, cost: float 
             "t_entry": trig["t"], "how": how}
 
 
+def twin(feats: dict[str, dict], picked: str, load, mode: str, open_t, close_t, cost: float = SIDE_COST) -> dict:
+    """같은 날 비교(**보고만** — 12-17 운용자 "두군데 모두 넣어줘", 유튜브 판정 `lab_triple_ma` 의 E2 셈. 판정과 무관).
+    고른 종목을 뺀, 그날 **오른 범위 · 거래대금 기준 통과**인 다른 종목에 같은 진입·손절·청산·크기·비용(`trade`) → 수익 평균.
+    상대 거래량은 보지 않는다 — '상대 거래량 1위를 고르는 것'이 보탬이 되는지가 질문이다. 범위 고가에 안 닿은 종목은 0
+    (고른 종목이 안 닿은 날의 0 과 같은 셈). load(code) → 그날 분봉 또는 None(없으면 뺀다)."""
+    rets = []
+    for c in UNIVERSE:
+        f = feats.get(c) or {}
+        if c == picked or f.get("dir") != "up" or f.get("value") is None or f["value"] < MIN_VALUE_EOK * 1e8:
+            continue
+        bars = load(c)
+        if bars:
+            rets.append(trade(bars, f, mode, open_t, close_t, cost)["ret"])
+    return {"n": len(rets), "mean": statistics.fmean(rets) if rets else None}
+
+
 def _load(minute_dir: Path, code: str, day: str) -> list[dict] | None:
     p = minute_dir / code / f"{day}.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
@@ -257,7 +276,9 @@ def scan_day(day: str, prev_days: list[str], mode: str, minute_dir: Path, calend
         return {"ready": True, "known": known, "ret": 0.0, "why": why, "cands": top}
     rel, code = cands[0]
     x = trade(_load(minute_dir, code, day) or [], feats[code], mode, sess.open, sess.close, cost)
-    return {"ready": True, "known": known, "code": code, "rel": rel, "cands": top, **x}
+    tw = twin(feats, code, lambda c: _load(minute_dir, c, day), mode, sess.open, sess.close, cost)   # 보고만(12-17)
+    return {"ready": True, "known": known, "code": code, "rel": rel, "cands": top, **x,
+            "twin": tw["mean"], "twin_n": tw["n"]}
 
 
 def run(px: dict, upto: str, mode: str, equity: float = EQUITY, minute_dir: Path = B.MINUTE_DIR,
@@ -267,10 +288,11 @@ def run(px: dict, upto: str, mode: str, equity: float = EQUITY, minute_dir: Path
     기록이 시작된 뒤엔 아는 종목만으로 고르고, 아는 종목이 없거나 KODEX200 분봉 파일이 없는 날은 '분봉 없음'(missing)."""
     all_dates = sorted(d for d in px.get(BASE, {}) if d <= upto)
     dates = L.calendar(px.get(BASE, {}), ANCHOR, upto)
-    empty = {"curve": [], "trades": [], "missing": [], "warm": [], "last": None, "days": 0}
+    empty = {"curve": [], "trades": [], "missing": [], "warm": [], "last": None, "days": 0, "vs": []}
     if not dates or dates[0] != ANCHOR:
         return empty
     nav, curve, done, missing, warm, last, cache = equity, [(ANCHOR, equity)], [], [], [], None, {}
+    vs: list[dict] = []          # 보고만(12-17) — 고른 날마다 (고른 종목 수익, 같은 날 다른 종목 같은 규칙 평균)
     span = max(REL_DAYS, ATR_DAYS + 1)
     for d in dates[1:]:
         if d < START:
@@ -293,7 +315,10 @@ def run(px: dict, upto: str, mode: str, equity: float = EQUITY, minute_dir: Path
         curve.append((d, nav))
         if "entry" in x:
             done.append({"date": d, "code": x["code"], "rel": x["rel"], "ret": x["ret"], "how": x["how"]})
-    return {"curve": curve, "trades": done, "missing": missing, "warm": warm, "last": last, "days": len(curve) - 1}
+        if "code" in x:
+            vs.append({"date": d, "code": x["code"], "pick": x["ret"], "twin": x.get("twin"), "n": x.get("twin_n", 0)})
+    return {"curve": curve, "trades": done, "missing": missing, "warm": warm, "last": last, "days": len(curve) - 1,
+            "vs": vs}
 
 
 def verdict(curve: list[tuple[str, float]], done: list[dict]) -> dict:

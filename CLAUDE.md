@@ -65,6 +65,8 @@
 12-01 운용자 "의미가 있는게 있나? 없으면 닫아줘" → 쓰는 곳 없음 확인, 다시 켜지 않는다 — ka10008 보유 변화는 2027-01 뒤 빈 날이
 생기는 것을 받아들임. 종목별 순매수가 필요하면 ka10059 로 2015~ 받는다. 시장 전체 외국인 수급(`market_flows`·FLOW-S1)과는 별개)**.
 작업이 사라지면: 연결 점검은 `scripts/register_kiwoom_net_check.ps1`.
+**한 번만 도는 작업**: `KrxDailyBackfill`(12-17 — 거래소 날짜별 전 종목 시세 2014-08~ 연구용, 상장폐지 포함, `krx_daily.py` → `docs_cache/lab/krx_daily/`,
+약 90분 · 다시 돌리면 이어 받는다 `scripts/register_krx_daily.ps1`). **18:30 `MarketBreadth` 와 같은 KRX ID — 겹치게 돌리지 않는다**(중복 로그인이면 서로 끊는다).
 **장 시간이 바뀌는 날**(수능 10:00~16:30 · 새해 첫 거래일 10:00 개장): **11-23 코드화(⑲, `market_session.py`)** — `scripts/market_calendar.json`
 항목에 `"open"`·`"close"` 를 적으면 예약 실행(08:50 · 15:50)이 그날 개장 10분 전·마감 5분 뒤까지 기다린다(예약작업은 손대지 않는다).
 **2027-01-04 는 관행으로 미리 적음(`confirmed: false`) — 12월 거래소 공지로 확인 뒤 true.** 2027 수능은 발표 뒤 같은 방식으로 더한다.
@@ -310,7 +312,8 @@
   `test_trend_config` reload 시험) — I3 쪽 새 코드는 `ops_base` 로 부른다.
 - **리그·연구**: `i3_shadow.py` · `aggr_shadow.py` · `strategy_lab.py` · `cost_table.py`(날짜별 비용표, 12-01) · `lab_*.py`(세대·판정대 선언과 결과가 docstring 에) · `trend_paper.py`(리그의 추세추종 멤버).
 - **수집·기록**: `market_journal.py` · `market_flows.py` · `market_features.py` · `llm_news.py`(Claude 뉴스 판단) · `llm_news_n2.py`(보합 없는 N2) · `llm_news_n3.py`(장중 14:50 N3 — 12-11~ 그림자) · `llm_news_n4.py`(장 전 08:40 N4 — 실험 몫 아침 매매가 쓴다) · `collect_i3_minutes.py` ·
-  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `universe_snapshot.py`(종목형 리그 멤버의 시총 상위 스냅샷 — 리그가 매달, 12-07) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
+  `theme_snapshot.py`(10시 주도 테마 스냅샷 — `data/theme/`) · `krx_daily.py`(거래소 날짜별 전 종목 시세 — 연구용·상장폐지 포함 ·
+  휴장일에도 '등락 구분 0' 행을 줘서 등락·거래량으로 거래일 판별 · pykrx 로그인 ID 출력은 가림, 12-17) · `universe_snapshot.py`(종목형 리그 멤버의 시총 상위 스냅샷 — 리그가 매달, 12-07) · `market_breadth.py`(코스피 상승·하락 종목 수 — `data/market_breadth/`, 12-03) ·
   `league_similarity.py`(리그 멤버 설계 닮음 — 긴 과거 상관, 읽기만) · `i3_notion_sync.py` + `i3_notion_task.md` ·
   `kiwoom_net_check.py` · (중단 11-18 · 12-01 재개 안 함: `collect_foreign_flow.py` + `foreign_flow.cmd`).
 - **배치**: `i3_decide.cmd` · `i3_trade.cmd` · `i3_notion.cmd` · `market_journal_morning.cmd` · `market_flows_backfill.cmd` · `kiwoom_net_check.cmd` ·

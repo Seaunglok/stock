@@ -252,6 +252,33 @@ def test_open_vs_delisted():
     assert M.make_trade(s, 0, 90.0, "fixed", last_di=5)["reason"] == "delisted"   # 자료가 먼저 끝났다
 
 
+# ── 전체 흐름(합성 종목 — 실행이 끝까지 가는가) ─────────────────────────────────
+def test_pipeline_runs_end_to_end():
+    stocks = {}
+    for n, code in enumerate(["111110", "222220", "333330"]):
+        c, o, v = _uptrend_pullback()
+        c = c + [c[-1] * (1.02 + 0.01 * n) ** k for k in range(1, 15)]   # 매수 뒤 오른다
+        o = o + c[len(o):]
+        v = v + [1000.0] * (len(c) - len(v))
+        s = _stock(c, o, v)
+        s["code"] = code
+        s["sig"] = M.find_signals(s)
+        stocks[code] = s
+    last_di = max(int(s["di"][-1]) for s in stocks.values())
+    elig = M.eligible_by_day(stocks)
+    for mode in M.MODES:
+        ts = M.run_signals(stocks, mode, last_di)
+        assert len(ts) == 3
+        twins = M.random_twins(ts, stocks, elig, mode, last_di, draws=5)
+        assert all(tw is not None for tw in twins)
+        for t, tw in zip(ts, twins):
+            t["twin"] = tw
+        checks = M.verdict(ts, hurdle=3.574)
+        assert [c for c, _, _ in checks] == ["E1", "E2", "E3", "E4"] and not any(x for _, x, _ in checks)  # 2020 표본 3건 — 통과 못 함
+        pf = M.portfolio(ts, stocks, last_di + 1, paths=3)
+        assert pf is not None and pf["mdd"] >= 0
+
+
 # ── 통계 ─────────────────────────────────────────────────────────────────────
 def test_cluster_t_singletons_equal_plain_t():
     x = np.array([0.5, -0.2, 1.1, 0.3, -0.4, 0.9])

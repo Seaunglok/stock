@@ -122,6 +122,20 @@ def test_adjust_factor_no_event_is_one():
     assert np.allclose(M.adjust_factor(c, chg), 1.0)
 
 
+def test_missing_change_is_not_a_split():
+    """대비가 빈 날(거래소 '-')은 기준가를 모른다 — 그날 가격이 움직여도 분할로 읽지 않는다(종목을 지날 때도)."""
+    n = 90
+    closes = np.array([1000.0 + 5 * k for k in range(n)])
+    chg = np.r_[0.0, np.diff(closes)]
+    chg[50] = np.nan
+    assert np.allclose(M.adjust_factor(closes, chg), 1.0)
+    days = [f"2020-{1 + k // 28:02d}-{1 + k % 28:02d}" for k in range(n)]
+    raw = {"open": closes.copy(), "high": closes * 1.01, "low": closes * 0.99, "close": closes, "chg": chg,
+           "rate": np.r_[0.0, np.diff(closes) / closes[:-1] * 100], "volume": np.full(n, 1000.0), "value": np.full(n, 2e9)}
+    s = M.build_stock("111110", "가", "KOSPI", np.arange(n), raw, days)
+    assert np.allclose(s["c"], closes)
+
+
 # ── 신호 ─────────────────────────────────────────────────────────────────────
 def _stock(closes, opens=None, vols=None, start="2020-01-01"):
     n = len(closes)

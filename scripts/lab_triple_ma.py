@@ -135,7 +135,7 @@ def adjust_factor(close: np.ndarray, chg: np.ndarray) -> np.ndarray:
 def build_stock(code: str, name: str, market: str, di: np.ndarray, raw: dict, days: list[str]) -> dict:
     """한 종목 원자료(그 종목이 있는 날만) → 수정 가격 + 지표 + 거를 조건."""
     c_raw = raw["close"]
-    a = adjust_factor(c_raw, np.nan_to_num(raw["chg"], nan=0.0))
+    a = adjust_factor(c_raw, raw["chg"])        # 대비가 빈 날은 기준가를 모른다 → 사건 없음(0 으로 채우면 가격 변화가 분할로 읽힌다)
     o, h, l = raw["open"].copy(), raw["high"].copy(), raw["low"].copy()
     halt = ~(o > 0)
     o[halt], h[halt], l[halt] = c_raw[halt], c_raw[halt], c_raw[halt]

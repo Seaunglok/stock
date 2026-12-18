@@ -59,7 +59,7 @@
 | 매일 09:00 | `ClaudeCliDaily` → `cmd /k scripts\claude_daily.cmd` → `claude.exe --remote-control multi_agent_kiwoom` | 프로젝트 폴더에서 대화형 Claude Code 세션 + 원격 제어(claude.ai/code·모바일 앱). 운용자 요청(11-19). 창을 닫으면 그날은 끝. **12-09~ 런처가 `claude --version` 으로 먼저 확인 — 막히면 30초 간격 10번, 시도마다 `logs/claude_daily/launch.log`, 다 실패면 텔레그램 「⚠️ [Claude 창]」**(§8). 다시 만들기 `scripts/register_claude_daily.ps1` |
 | 평일 09:55 | `ThemeSnapshot` → `theme_snapshot.cmd` | **12-01 밤~** 개장 + 60분(평소 10:00)까지 기다렸다가 키움 거래대금 상위·기관 잠정·대장 프로그램을 `data/theme/{날짜}.json` 에(조회만, THEME-S·N 용 — 장중 값이라 다시 못 받는다). 실패·늦음(10분+)은 「⚠️ [테마]」, 파일이 아예 없으면 15:50 공격형 리그가 알림. 다시 만들기 `scripts/register_theme_snapshot.ps1` |
 | 평일 14:50 | `ExpClose` → `exp_close.cmd` | **12-11~ N3 그림자(주문 없음, 약 1분)** — `llm_news_n3.py --shadow`: 키움 오늘 KODEX200 일봉(휴장 확인) → Claude N3(14:50 까지 장중 뉴스, 오늘 종가→내일 시가 ±1) → `n3.csv` + 텔레그램 한 줄. 15:20 뒤·실패는 critical. (12-08~12-11 은 실험 몫 종가매매 — `exp_live --phase close`, 코드는 남김.) 다시 만들기 `scripts/register_exp_close.ps1` |
-| 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~). (실험 몫은 12-08 저녁부터 여기서 돌지 않는다 — `ExpClose`) |
+| 평일 15:50 | `I3Decide` → `i3_decide.cmd` | 판단 → I3 리그 → 1분봉 수집 → 공격형 리그 → 시장 일지 close → 지표 일지 → Notion(`i3_notion.cmd`) → Claude 뉴스 판단(`llm_news.py`, 11-25~) → N2 보합 없음(`llm_news_n2.py`, 12-03~) → N4 꼬리표(`llm_news_n4.py --tag`, 12-18~ · 결과 없음). (실험 몫은 12-08 저녁부터 여기서 돌지 않는다 — `ExpClose`) |
 | 매일 16:30 | `MarketFlowsBackfill` | 수급 이력 빈 날 메우기(오늘은 받지 않는다 — 확정치는 다음 날 아침) |
 | 매일 18:30 | `MarketBreadth` → `market_breadth.cmd` | **12-03~** 코스피 상승·하락 종목 수(거래소 날짜별 전 종목 시세 · pykrx · `.env` `KRX_ID`·`KRX_PW` 운용자 가입) → `data/market_breadth/kospi.csv`. 처음엔 2001~ 채우기(6,387일, 이어 받기), 그 뒤 하루 1행. 연속 3번 실패면 「⚠️ [폭]」. 폭 추력(아이디어 21) 자료 — **선언 전엔 신호를 계산하지 않는다**. 다시 만들기 `scripts/register_market_breadth.ps1` |
 
@@ -248,6 +248,10 @@
   **오늘 9시 시가 → 10시** ±1 + 확신도 → `data/llm_news/n4.csv`(글 `inputs/<날짜>.n4.txt`, 원자료 `data/llm_news/morning/`). 아침 일지가 없으면 묻지 않는다.
   가설 L5(KODEX200 1분봉 09:00 봉 시가 → 10:00 봉 시가 적중 · p ≤ 0.05/8), 판정 120거래일(2027-06~07 무렵). 실패하면 그날 실험 몫은 현금 + critical
   (08:55 전 `python scripts\exp_live.py --phase morning` 재실행).
+  **꼬리표(12-18, 운용자 "기록해줘" — 보고만)**: 나흘 연속 −1 뒤 12-18 미국 +3% 날 인버스 −6,981원 → 판단 배치 끝 `llm_news_n4.py --tag` 가
+  `data/llm_news/n4_tags.csv` 에 **결과 없이** 갭(전 거래일 15:30 봉 → 09:00 봉) 따라감/거스름 · 밤사이 S&P500 과 같음/반대. 꼬리표별 적중은
+  판정 때만(`tag_report`) — 이것으로 규칙을 바꾸려면 새 선언 + 앞으로만. 전 거래일 분봉이 없으면 앞 날로 대신하지 않고 기다린다 —
+  [docs/2026-12-08-experiment-sleeve.md](docs/2026-12-08-experiment-sleeve.md) §22.
 
 ## 6. Notion — 쓰기 전에 [docs/notion-guide.md](docs/notion-guide.md) 를 먼저 읽는다
 

@@ -46,5 +46,11 @@ REM Separate clean call after N1, so N2 never sees N1's answer - scripts\llm_new
 echo ---- llm_news_n2 %TIME% >> logs\i3\i3_task.log
 "D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\llm_news_n2.py >> logs\i3\i3_task.log 2>&1
 echo llm_news_n2_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
+REM N4 tags (12-18, report only): where each morning N4 call stood - open gap (prev 15:30 close -> 09:00 open) and the
+REM overnight S&P500, follow vs fade. No outcome is written (L5 is judged at 120 days). Needs today's minute bars (above).
+REM Reads files only, no network. Does not change RC.
+echo ---- n4_tags %TIME% >> logs\i3\i3_task.log
+"D:\kiwoom_rest_study\multi_agent_kiwoom\.venv\Scripts\python.exe" scripts\llm_news_n4.py --tag >> logs\i3\i3_task.log 2>&1
+echo n4_tags_exit=%ERRORLEVEL% >> logs\i3\i3_task.log
 REM (The experiment sleeve no longer runs here - 12-08 it moved to the closing auction: scripts\exp_close.cmd at 14:50.)
 exit /b %RC%

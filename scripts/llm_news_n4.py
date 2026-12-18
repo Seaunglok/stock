@@ -26,12 +26,20 @@
   ③ 구간 섞기 p ≤ P_MAX — BLOCK(10)거래일 구간 · DRAWS(10,000)번 · 시드 SEED. P_MAX = 0.05 ÷ 8 — 뉴스 가설 묶음이
      N1~N3 · L1~L2 · L3 · L4 · L5 여덟이 됐다(본페로니 단측 5%). 앞 가설들의 문턱은 선언대로 둔다.
 보고만   확신도 위 절반 vs 아래 절반 적중 · 같은 날 N3(전날 14:50 '오늘 시가' 판단)와 일치율 · 실험 몫 실계좌 손익(`data/exp/history.csv`).
+꼬리표   (12-18 추가, 운용자 "기록해줘" — 보고만, 판정 조건·매매 규칙 아님) 12-16~18 −1 이 이어지고 12-18 미국 +3%·반도체 +8.6% 날
+         인버스가 −1.95% 진 뒤. 날마다 **결과(9→10시 등락) 없이** 그날 판단의 자리만 `data/llm_news/n4_tags.csv` 에 남긴다:
+           gap_pct  KODEX200 전 거래일 15:30 봉 종가 → 오늘 09:00 봉 시가(시가에 이미 들어간 밤사이 소식의 크기)
+           stance   N4 방향이 갭과 같으면 '따라감' · 반대면 '거스름'(시가가 되돌린다는 데 건 날) · 갭 0 이면 '보합'
+           us_side  N4 방향이 밤사이 S&P500 등락(아침 일지 — N4 가 본 숫자)과 '같음' · '반대' · '보합'
+         판단 배치(15:50, 분봉 수집 뒤)가 `--tag` 로 아직 없는 날을 채운다(START 부터 — 결과가 없는 서술이라 지난 날도 채운다).
+         꼬리표별 적중률은 판정 때만 본다(`tag_report`). 이것으로 규칙을 바꾸려면 그때 새 선언 + 그날부터 앞으로만.
 장부     `lab_trials` +1(L5).
 실계좌   판정 전부터 실험 몫(계좌 10% · 손실 한도 −15%)이 이 판단으로 매매한다 — 운용자 12-07·12-11 결정.
          과거로는 잴 수 없다(모델이 과거 결과를 안다 · 이 꼴의 아침 기록은 이날부터).
 
-사용:  python scripts/llm_news_n4.py --status   # 기록 수·오름·내림 날 수(결과 없음)
+사용:  python scripts/llm_news_n4.py --status   # 기록 수·오름·내림 날 수·꼬리표 날 수(결과 없음)
        python scripts/llm_news_n4.py --judge    # 기록 JUDGE_DAYS 이상일 때만 판정
+       python scripts/llm_news_n4.py --tag      # 꼬리표가 없는 날을 채운다(판단 배치 15:50)
        (묻기는 `exp_live --phase morning` 만 — 장 시작 전에만 뜻이 있다)
 """
 from __future__ import annotations
@@ -42,7 +50,7 @@ import json
 import statistics
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +63,7 @@ import llm_news as N  # noqa: E402  — N1: 넣는 글·깨끗한 명령·답 �
 import llm_news_n2 as N2  # noqa: E402  — 구간 섞기·적중률(같은 꼴의 잣대)
 import llm_news_n3 as N3  # noqa: E402  — 모으기·답 검사(같은 답 형식)
 import market_journal as MJ  # noqa: E402
+import market_session as MS  # noqa: E402  — 평일 휴장일(꼬리표의 전 거래일)
 
 # ── 선언 ─────────────────────────────────────────────────────────────────────
 DECLARED_ON = "2026-12-11"
@@ -82,6 +91,12 @@ P_MAX = 0.05 / N_NEWS_HYP               # = 0.00625
 BLOCK = N.BLOCK                         # 10
 DRAWS = N.DRAWS                         # 10,000
 SEED = 20261211
+
+# 꼬리표(12-18 — 보고만, 위 docstring '꼬리표')
+TAGS_FILE = N.OUT_DIR / "n4_tags.csv"
+TAG_COLS = ["date", "direction", "prev_day", "prev_close", "open_0900", "gap_pct", "stance", "us_pct", "us_side", "tagged_at"]
+CLOSE_BAR = "1530"                      # 전 거래일 종가 = 그날 1분봉 15:30 봉(마감 동시호가) 종가
+US_KEY = "^GSPC"                        # 밤사이 미국 = 아침 일지의 S&P500 등락(N4 글의 첫 숫자)
 
 
 def lead(day: str, at: datetime) -> str:
@@ -158,6 +173,76 @@ def counts(rows: list[dict]) -> tuple[int, int]:
     return N2.counts(rows)
 
 
+# ── 꼬리표 (12-18 — 결과 없이 판단의 자리만. 보고만) ──────────────────────────────
+def _bars(day: str, minute_dir: Path = MINUTE_DIR, code: str = ETF) -> dict:
+    f = Path(minute_dir) / code / f"{day}.json"
+    return {b.get("t"): b for b in json.loads(f.read_text(encoding="utf-8"))} if f.exists() else {}
+
+
+def prev_trading_day(day: str, closed: set[str]) -> str:
+    """day 앞의 마지막 평일 중 휴장일(일정 파일 closed)이 아닌 날. 그날 분봉이 없다고 더 앞 날로 넘어가지 않는다."""
+    d = date.fromisoformat(day) - timedelta(days=1)
+    while d.weekday() >= 5 or d.isoformat() in closed:
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def _side(direction: int, x: float, same: str, other: str) -> str:
+    return "보합" if x == 0 else (same if direction * x > 0 else other)
+
+
+def tag_row(r: dict, closed: set[str], now: datetime, minute_dir: Path = MINUTE_DIR,
+            journal_dir: Path = MJ.JOURNAL_DIR) -> dict | None:
+    """N4 한 줄 → 꼬리표 한 줄. 오늘 09:00 봉이나 전 거래일 15:30 봉이 없으면 None(아직 못 붙인다 — 다른 날로 대신하지 않는다)."""
+    day, d = r["date"], int(r["direction"])
+    prev = prev_trading_day(day, closed)
+    o9 = (_bars(day, minute_dir).get(BAR_IN) or {}).get("o")
+    pc = (_bars(prev, minute_dir).get(CLOSE_BAR) or {}).get("c")
+    if not o9 or not pc:
+        return None
+    gap = o9 / pc - 1
+    us = (((MJ.load_day(day, journal_dir).get("morning") or {}).get("overseas") or {}).get(US_KEY) or {}).get("chg_pct")
+    return {"date": day, "direction": d, "prev_day": prev, "prev_close": pc, "open_0900": o9,
+            "gap_pct": round(gap * 100, 3), "stance": _side(d, gap, "따라감", "거스름"),
+            "us_pct": "" if us is None else round(float(us), 3),
+            "us_side": "" if us is None else _side(d, float(us), "같음", "반대"),
+            "tagged_at": now.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+def load_tags(path: Path = TAGS_FILE) -> list[dict]:
+    return N.load(path)
+
+
+def update_tags(now: datetime, rows: list[dict] | None = None, out: Path = TAGS_FILE, minute_dir: Path = MINUTE_DIR,
+                journal_dir: Path = MJ.JOURNAL_DIR, calendar: Path = MS.CALENDAR_FILE) -> dict:
+    """N4 기록 중 꼬리표가 없는 날을 채운다 → {'added': [줄], 'waiting': [날짜]}. 이미 붙인 날은 다시 쓰지 않는다.
+    일정 파일이 깨졌으면 예외(휴장일을 모르면 전 거래일을 잘못 잡는다)."""
+    rows = load() if rows is None else rows
+    old = load_tags(out)
+    have = {t["date"] for t in old}
+    closed = MS.closed_days(calendar)
+    added, waiting = [], []
+    for r in rows:
+        if r["date"] in have or r.get("direction") in (None, ""):
+            continue
+        t = tag_row(r, closed, now, minute_dir, journal_dir)
+        if t:
+            added.append(t)
+        else:
+            waiting.append(r["date"])
+    if added:
+        AIO.write_csv(out, TAG_COLS, sorted(old + [{k: t.get(k, "") for k in TAG_COLS} for t in added],
+                                            key=lambda t: t["date"]), keep_bak=True)
+    return {"added": added, "waiting": waiting}
+
+
+def tag_counts(tags: list[dict]) -> str:
+    """판정 전에도 보이는 날 수만(결과 없음)."""
+    n = {k: sum(t.get("stance") == k for t in tags) for k in ("따라감", "거스름")}
+    us = sum(t.get("us_side") == "반대" for t in tags)
+    return f"갭 따라감 {n['따라감']}일 · 거스름 {n['거스름']}일 · 미국과 반대 {us}일" if tags else ""
+
+
 # ── 판정 (JUDGE_DAYS 전엔 결과를 보지 않는다) ──────────────────────────────────
 def first_hour(minute_dir: Path = MINUTE_DIR, code: str = ETF) -> dict[str, float]:
     """날짜 → 그날 09:00 봉 시가에서 10:00 봉 시가까지 수익(1분봉 파일 `data/minute/<코드>/<날짜>.json`). 봉이 없는 날은 뺀다."""
@@ -206,17 +291,41 @@ def side_report(rows: list[dict], fwd: dict[str, float], n3_rows: list[dict]) ->
             "n3_days": len(both)}
 
 
-def report(rows: list[dict], allow_judge: bool) -> str:
+def tag_report(rows: list[dict], fwd: dict[str, float], tags: list[dict]) -> dict:
+    """보고만(판정 때만) — 꼬리표 값마다 날 수·적중률. 통과 조건 아님."""
+    by = {t["date"]: t for t in tags}
+    use = [r for r in rows if r["date"] in fwd and r["date"] in by]
+    out = {}
+    for key in ("stance", "us_side"):
+        for v in sorted({by[r["date"]].get(key, "") for r in use} - {""}):
+            rs = [r for r in use if by[r["date"]].get(key) == v]
+            out[f"{key}:{v}"] = {"n": len(rs),
+                                 "hit": round(sum(int(r["direction"]) * fwd[r["date"]] > 0 for r in rs) / len(rs), 3)}
+    return out
+
+
+def report(rows: list[dict], allow_judge: bool, tags: list[dict] | None = None) -> str:
     n = len(rows)
     up, down = counts(rows)
+    tags = load_tags() if tags is None else tags
     conf = [int(r["confidence"]) for r in rows if r.get("confidence") not in (None, "")]
-    head = f"오름 {up}일 · 내림 {down}일" + (f" · 확신 평균 {statistics.fmean(conf):.0f}%" if conf else "")
+    head = (f"오름 {up}일 · 내림 {down}일" + (f" · 확신 평균 {statistics.fmean(conf):.0f}%" if conf else "")
+            + (f" · {tag_counts(tags)}" if tags else ""))
     if n < JUDGE_DAYS or not allow_judge:
         return f"[llm_news_n4] 기록 {n}/{JUDGE_DAYS}거래일 — 판정 전(결과는 보지 않는다) · {head}"
     fwd = first_hour()
     res = judge(rows, fwd)
     return (f"[llm_news_n4] 판정({n}거래일) L5 {'통과' if res['pass'] else '탈락'} {res} · "
-            f"보고만 {side_report(rows, fwd, N3.load())}")
+            f"보고만 {side_report(rows, fwd, N3.load())} · 꼬리표 {tag_report(rows, fwd, tags)}")
+
+
+def tag_text(res: dict) -> str:
+    lines = [f"[n4_tags] {t['date']} 갭 {t['gap_pct']:+.2f}% · N4 {t['direction']:+d} → {t['stance']}"
+             + (f" · 미국 {t['us_pct']:+.2f}% {t['us_side']}" if t["us_pct"] != "" else " · 미국 숫자 없음")
+             for t in res["added"]]
+    if res["waiting"]:
+        lines.append(f"[n4_tags] 분봉 기다림(09:00 봉 또는 전 거래일 15:30 봉 없음): {', '.join(res['waiting'])}")
+    return "\n".join(lines) or "[n4_tags] 새로 붙일 날 없음"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -224,7 +333,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--status", action="store_true", help="기록 수·오름·내림 날 수만")
     ap.add_argument("--judge", action="store_true", help=f"기록이 {JUDGE_DAYS}거래일 이상일 때만 판정한다")
+    ap.add_argument("--tag", action="store_true", help="꼬리표가 없는 날을 채운다(결과 없음 — 판단 배치)")
     args = ap.parse_args(argv)
+    if args.tag:
+        print(tag_text(update_tags(datetime.now())))
+        return 0
     print(report(load(), args.judge))
     return 0
 

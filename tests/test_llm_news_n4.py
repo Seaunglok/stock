@@ -165,8 +165,80 @@ def test_judge_passes_skill_and_fails_coin_and_one_side(tmp_path):
 
 def test_report_before_judge_day_shows_counts_only(tmp_path):
     rows = [{"date": f"2026-12-{14 + i}", "direction": 1, "confidence": 55} for i in range(3)]
-    s = N4.report(rows, allow_judge=True)
+    s = N4.report(rows, allow_judge=True, tags=[])
     assert "판정 전" in s and "오름 3일" in s and "적중" not in s
+
+
+# ── 꼬리표 (12-18 — 결과 없이 판단의 자리만, 보고만) ─────────────────────────
+def _tag_world(tmp_path: Path, days: dict, us: dict, closed=("2026-12-25",)) -> tuple[Path, Path, Path]:
+    """days: 날짜 → (09:00 봉 시가, 15:30 봉 종가, 10:00 봉 시가) · us: 날짜 → 아침 일지 S&P500 등락."""
+    md = tmp_path / "minute" / N4.ETF
+    md.mkdir(parents=True)
+    for d, (o9, c, o10) in days.items():
+        (md / f"{d}.json").write_text(json.dumps([{"t": "0900", "o": o9, "c": o9}, {"t": "1000", "o": o10, "c": o10},
+                                                  {"t": "1530", "o": c, "c": c}]), encoding="utf-8")
+    jd = tmp_path / "journal"
+    jd.mkdir()
+    for d, pct in us.items():
+        (jd / f"{d}.json").write_text(json.dumps({"date": d, "morning": {"overseas": {"^GSPC": {"chg_pct": pct}}}}),
+                                      encoding="utf-8")
+    cal = tmp_path / "calendar.json"
+    cal.write_text(json.dumps([{"date": d, "closed": True, "event": "휴장"} for d in closed]), encoding="utf-8")
+    return tmp_path / "minute", jd, cal
+
+
+def test_tags_record_gap_stance_and_us_side_through_the_real_file(tmp_path):
+    """★ 갭 = 전 거래일 15:30 종가 → 오늘 09:00 시가. 갭과 같은 쪽 '따라감' · 반대 '거스름' · 미국과 '같음'·'반대'.
+    성탄절(금) 휴장이면 12-28(월)의 전 거래일은 12-24. 재실행은 다시 쓰지 않는다. 10:00 봉(결과)은 꼬리표를 바꾸지 않는다."""
+    md, jd, cal = _tag_world(tmp_path, {"2026-12-17": (100.0, 102.0, 101.0), "2026-12-18": (105.06, 104.0, 99.0),
+                                        "2026-12-24": (104.0, 110.0, 104.0), "2026-12-28": (107.8, 108.0, 120.0)},
+                             {"2026-12-18": 3.19, "2026-12-28": -0.5})
+    rows = [{"date": "2026-12-18", "direction": "-1"}, {"date": "2026-12-28", "direction": "-1"}]
+    out, now = tmp_path / "n4_tags.csv", datetime(2026, 12, 28, 16, 0)
+    res = N4.update_tags(now, rows, out, md, jd, cal)
+    got = {t["date"]: t for t in N4.load_tags(out)}
+    assert [t["date"] for t in res["added"]] == ["2026-12-18", "2026-12-28"] and not res["waiting"]
+    a, b = got["2026-12-18"], got["2026-12-28"]
+    assert (a["prev_day"], a["gap_pct"], a["stance"], a["us_side"]) == ("2026-12-17", "3.0", "거스름", "반대")
+    assert (b["prev_day"], b["gap_pct"], b["stance"], b["us_side"]) == ("2026-12-24", "-2.0", "따라감", "같음")
+    assert list(a) == N4.TAG_COLS and not {"hit", "fwd", "ret"} & set(N4.TAG_COLS)
+    again = N4.update_tags(now, rows, out, md, jd, cal)
+    assert again == {"added": [], "waiting": []} and len(N4.load_tags(out)) == 2
+
+
+def test_tags_wait_instead_of_using_an_older_day(tmp_path):
+    """일부러 깨뜨림 ① 전 거래일 분봉이 없으면(수집 실패) 더 앞 날 종가로 대신하지 않고 기다린다
+    ② 오늘 분봉이 아직 없으면(15:50 전) 기다린다 ③ 일정 파일이 깨졌으면 예외(휴장일을 모르면 전 거래일을 잘못 잡는다)."""
+    md, jd, cal = _tag_world(tmp_path, {"2026-12-14": (100.0, 100.0, 100.0), "2026-12-16": (98.0, 99.0, 97.0)}, {})
+    rows = [{"date": "2026-12-16", "direction": "1"}, {"date": "2026-12-17", "direction": "1"}]
+    out = tmp_path / "n4_tags.csv"
+    res = N4.update_tags(datetime(2026, 12, 17, 16, 0), rows, out, md, jd, cal)
+    assert res == {"added": [], "waiting": ["2026-12-16", "2026-12-17"]} and not out.exists()
+    assert "분봉 기다림" in N4.tag_text(res)
+    cal.write_text("{깨짐", encoding="utf-8")
+    with pytest.raises(ValueError):
+        N4.update_tags(datetime(2026, 12, 17, 16, 0), rows, out, md, jd, cal)
+
+
+def test_decide_batch_tags_after_minutes_without_changing_rc():
+    """판단 배치가 오늘 분봉을 모은 뒤에 꼬리표를 붙인다 — 그 결과가 배치 RC 를 바꾸지 않는다."""
+    txt = (_ROOT / "scripts" / "i3_decide.cmd").read_text(encoding="utf-8")
+    i_min, i_tag, i_end = txt.index("collect_i3_minutes.py"), txt.index("llm_news_n4.py --tag"), txt.index("exit /b %RC%")
+    assert i_min < i_tag < i_end and "set RC" not in txt[i_tag:i_end]
+
+
+def test_tag_counts_before_judge_and_hit_split_only_at_judge(tmp_path):
+    """판정 전 보고는 꼬리표 날 수만(결과 없음) · 꼬리표별 적중률은 판정 때 `tag_report` 로만."""
+    rows = [{"date": d, "direction": dr, "confidence": 55} for d, dr in
+            (("2026-12-14", 1), ("2026-12-15", -1), ("2026-12-16", -1), ("2026-12-17", -1))]
+    tags = [{"date": "2026-12-14", "stance": "따라감", "us_side": "같음"}, {"date": "2026-12-15", "stance": "따라감", "us_side": "같음"},
+            {"date": "2026-12-16", "stance": "따라감", "us_side": "같음"}, {"date": "2026-12-17", "stance": "거스름", "us_side": "반대"}]
+    s = N4.report(rows, allow_judge=False, tags=tags)
+    assert "갭 따라감 3일 · 거스름 1일 · 미국과 반대 1일" in s and "적중" not in s and "hit" not in s
+    fwd = {"2026-12-14": 0.004, "2026-12-15": 0.002, "2026-12-16": -0.003, "2026-12-17": -0.006}
+    rep = N4.tag_report(rows, fwd, tags)
+    assert rep["stance:따라감"] == {"n": 3, "hit": round(2 / 3, 3)} and rep["stance:거스름"] == {"n": 1, "hit": 1.0}
+    assert rep["us_side:반대"] == {"n": 1, "hit": 1.0}
 
 
 def test_declared_constants_and_trial_ledger():
